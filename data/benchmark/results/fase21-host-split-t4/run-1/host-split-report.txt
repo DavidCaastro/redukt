@@ -1,0 +1,44 @@
+
+========================================================================
+  1. Source, build, weights, data   [t+0.0 min]
+========================================================================
+  commit 5c4fa90fc57da845cd5436e21b2008423f63ab2f
+Tesla T4, 15360 MiB, 580.178.04
+Tesla T4, 15360 MiB, 580.178.04
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) CPU @ 2.00GHz
+Thread(s) per core:                      2
+               total        used        free      shared  buff/cache   available
+Mem:              31           1          25           0           4          30
+
+========================================================================
+  2. Plugin (T4) — compress, timers on   [t+0.9 min]
+========================================================================
+  t4-compress-n12        N=12   tokens=36067 tok/s=519.2 wall/ts=1.9270 ms | A 0.7625 B 1.0591 other 0.1054 | host thread 2.827 (cdf 1.326, softmax 0.874) | ffi 1.0296 copy 0.0282 | kernels 0.9785 d2h 0.051 | 
+    batch==single 3/3 (PASS)
+  t4-compress-n32        N=32   tokens=96086 tok/s=576.5 wall/ts=1.7349 ms | A 0.7504 B 0.8805 other 0.1030 | host thread 2.906 (cdf 1.281, softmax 0.867) | ffi 0.8412 copy 0.0397 | kernels 0.7943 d2h 0.0469 | 
+  t4-compress-n128       N=128  tokens=365546 tok/s=559.1 wall/ts=1.7888 ms | A 0.7416 B 0.9452 other 0.1020 | host thread 2.909 (cdf 1.275, softmax 0.879) | ffi 0.9044 copy 0.0407 | kernels 0.8579 d2h 0.0465 | 
+    batch==single 3/3 (PASS)
+
+========================================================================
+  3. Plugin (T4) — decompress, timers on   [t+18.7 min]
+========================================================================
+  t4-decompress-n12      N=12   tokens=36067 tok/s=557.2 wall/ts=1.7939 ms | A 0.7292 B 1.0647 other 0.0000 | host thread 2.709 (cdf 1.268, softmax 0.837) | ffi 1.0371 copy 0.0282 | kernels 0.9878 d2h 0.0492 | 
+    batch roundtrip 12/12 (PASS)
+  t4-decompress-n128     N=128  tokens=365546 tok/s=573.8 wall/ts=1.7429 ms | A 0.7952 B 0.9465 other 0.0011 | host thread 3.120 (cdf 1.387, softmax 0.943) | ffi 0.9052 copy 0.0414 | kernels 0.8578 d2h 0.0473 | 
+    batch roundtrip 128/128 (PASS)
+
+========================================================================
+  4. Controls: plugin timer off (N=128), 2 pool threads (N=32)   [t+30.4 min]
+========================================================================
+  t4-compress-n128-notimer N=128  tokens=365546 tok/s=552.8 wall/ts=1.8088 ms | A 0.7600 B 0.9443 other 0.1048 | host thread 2.982 (cdf 1.315, softmax 0.902) | ffi 0.9036 copy 0.0409 | kernels  d2h  | no extra stream synchronize
+  t4-compress-n32-2thr   N=32   tokens=96086 tok/s=543.1 wall/ts=1.8411 ms | A 0.8669 B 0.8711 other 0.1030 | host thread 1.702 (cdf 0.767, softmax 0.494) | ffi 0.8326 copy 0.0383 | kernels 0.7836 d2h 0.0489 | 
+  t4-compress-n32-1thr   N=32   tokens=96086 tok/s=367.1 wall/ts=2.7246 ms | A 1.6392 B 0.9804 other 0.1041 | host thread 1.635 (cdf 0.732, softmax 0.473) | ffi 0.9426 copy 0.0379 | kernels 0.8937 d2h 0.0488 | 
+
+========================================================================
+  5. CPU Q8 lockstep on the same host (4 vCPU)   [t+48.8 min]
+========================================================================
+  cpu-q8-compress-n4     N=4    tokens=11939 tok/s=94.2 wall/ts=10.6207 ms | A 0.7957 B 9.7244 other 0.1005 | host thread 2.686 (cdf 1.271, softmax 0.800) | ffi  copy  | kernels  d2h  | 
+  cpu-q8-compress-n12    N=12   tokens=36067 tok/s=104.9 wall/ts=9.5295 ms | A 0.7652 B 8.6589 other 0.1081 | host thread 2.869 (cdf 1.285, softmax 0.833) | ffi  copy  | kernels  d2h  | 
+
+DONE in 56.6 min

@@ -32,7 +32,7 @@ scripts/kaggle-status.sh --wait
 
 | Kernel | What it measures | State |
 |---|---|---|
-| `fase21-host-split.py` | R-117: where one token-stream goes on the T4 tier (lockstep wall split, host sub-phases, device call vs logits copy, kernels vs device-to-host copy), N = 12 / 32 / 128, compress and decompress | pushed 2026-12-03 (version 1, commit 5c4fa90, i.e. the 32-bit coder: the host split does not depend on it); started running after hours in Kaggle's GPU queue |
+| `fase21-host-split.py` | R-117: where one token-stream goes on the T4 tier (lockstep wall split, host sub-phases, device call vs logits copy, kernels vs device-to-host copy), N = 12 / 32 / 128, compress and decompress | pushed 2026-12-03 (version 1, commit 5c4fa90, i.e. the 32-bit coder: the host split does not depend on it); ran on 2026-12-03 after hours in Kaggle's GPU queue (56.6 min); results in `fase21-host-split-t4/run-1` |
 | `two-level-head.py` | R-117: extra bits of a two-level output head (K = 224) distilled on the frozen Mamba-130M, with a bootstrap interval; `SMOKE=1` runs the logic on a random tiny model | version 1 failed on 2026-12-03 (GPU out of memory: 16 windows of 4,096 tokens per batch in the reference Mamba scan); version 2 (2 windows per batch) pushed the same day, not run yet |
 
 Results go to `data/benchmark/results/fase21-host-split-t4/run-1` and `data/benchmark/results/two-level-head/run-1`

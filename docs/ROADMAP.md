@@ -21,7 +21,7 @@ condicionada a medida.
 
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
-| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PARCIAL (2026-12-03): parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, sin medir (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: `fase21-host-split` arrancó en Kaggle y `two-level-head` falló por memoria de GPU (versión 2 reenviada) |
+| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PARCIAL (2026-12-03): parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: **reparto en T4 MEDIDO** (host 41.5 %, kernels 48 %, copias 5 %, resto 6 %; los kernels no se abaratan con el lote) y `two-level-head` falló por memoria de GPU (versión 2 reenviada) |
 | — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28; pendiente puerta Windows == Linux y volver a medir las tablas de referencia |
 | 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | CONDICIONADA a R-117 |
 | 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | CONDICIONADA a R-117 |
@@ -3202,9 +3202,26 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 - R-117: Medir antes de construir
   - **Estado**: PARCIAL (2026-12-03) — parte local MEDIDA, informe y línea base en
     `docs/internal/research/fase21-baseline-2026-12-03.md`, datos en
-    `data/benchmark/results/cm-ablation-2026-12-03/`. Pendiente: reparto de host en T4 y cabeza de dos niveles
-    (kernels `notebooks/fase21-host-split.py` y `notebooks/two-level-head.py` enviados a Kaggle el 2026-12-03 y
-    en cola de GPU sin arrancar; `fase21-r117-part2-2026-12-03.md` secciones 3 y 4)
+    `data/benchmark/results/cm-ablation-2026-12-03/`. Reparto de host en T4 MEDIDO el mismo día
+    (`fase21-r117-part2-2026-12-03.md` sección 3, `data/benchmark/results/fase21-host-split-t4/run-1/`).
+    Pendiente: cabeza de dos niveles (`notebooks/two-level-head.py`, versión 2 en Kaggle; sección 4)
+  - **Resultado en T4 + 4 vCPU (Kaggle, plugin F32, 128 ventanas de 10 KB, una ejecución por configuración)**:
+    - Reloj por token-stream con N=128: **1.789 ms = host (fase A) 0.742 (41.5 %) + kernels de GPU 0.858
+      (48.0 %) + copia dispositivo -> host 0.047 + copia de logits en host 0.041 (4.9 % entre las dos) + resto
+      0.102 (5.7 %)**; 559 tok/s (reproduce R-109). Descompresión igual (574 tok/s)
+    - **Las transferencias no son el problema** (5 %): el "pinned transfer" de R-110 vale como mucho eso
+    - El muro del host es cómputo: 2.91 ms de hilo por token-stream, los dos softmax el 74 %, sobre dos núcleos
+      físicos (1 / 2 / 4 hilos del pool: fase A 1.64 / 0.87 / 0.75 ms)
+    - **Los kernels no se abaratan con el lote**: 0.979 / 0.794 / 0.858 ms por fila con N = 12 / 32 / 128. Por
+      eso los tok/s son planos con N
+    - Techo de cada etapa por separado (DERIVADO): R-118 1.14x; R-119 perfecta 1.71x (955 tok/s); kernels
+      infinitamente rápidos con el host de hoy 1.92x; R-119 perfecta + kernels 10x más rápidos 6.5x (~$5/GB)
+    - **Consecuencia para la regla de parada** ("si los tok/s siguen planos con N tras R-119, la fase se
+      detiene"): estas medidas predicen ese resultado antes de construir R-119, porque sin host el producto
+      queda sobre el coste por fila de los kernels, que ya es plano. O la regla se evalúa tras R-119 + R-121
+      juntas, o la fase se detiene por su propia regla: decisión del dueño
+    - Controles: temporizador del plugin apagado 553 tok/s frente a 559 (no distorsiona); batch == single 3/3
+      con N=12 y N=128; roundtrip 12/12 y 128/128; CPU Q8 en el mismo host 94-105 tok/s con fase A del 7.5-8 %
   - **Resultado (portátil i5-1235U limitado térmicamente; Mamba-130M Q8)**:
     - Host por token-stream (tiempo de hilo): 1.57 ms con 1 stream, 2.93 ms con 12. **Los dos softmax son el
       64-77 %** (`cdf` 0.68 ms + `softmax` 0.53 ms con 1 stream); buffers del CM + mezcla + actualización 23-36 %;
@@ -3224,19 +3241,20 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
   - **Subtareas**:
     - [x] Instrumentar el lockstep: biases / combine / CDF / coder / softmax / update en ms por token-stream
           (hecho y medido en CPU con N=1, 3 y 12)
-    - [ ] Repetir la medida en T4 + 4 vCPU con N=12 y N=128 (incluye la copia de logits del plugin) — kernel
-          escrito y enviado, sin ejecutar todavía
+    - [x] Repetir la medida en T4 + 4 vCPU con N=12, 32 y 128 (incluye la copia de logits del plugin):
+          hecho el 2026-12-03 en Kaggle
     - [x] Ablación del CM sobre Mamba-130M: sin cada componente (ngram, bias, match, run, word, segment) y
           backbone solo, en enwik8 10 KB y 100 KB, dickens 100 KB, facturae 39 KB y apache 50 KB
     - [x] Pérdida de top-K + masa de escape con cola plana (K = 64, 256, 1024, 4096), en Rust sobre el pipeline
           completo
     - [ ] Offline (PyTorch, T4): cabeza de dos niveles destilada sobre el backbone congelado — kernel escrito
-          (nivel 2 exacto con las filas originales de la cabeza, solo se destila el nivel 1) y enviado, sin
-          ejecutar todavía
+          (nivel 2 exacto con las filas originales de la cabeza, solo se destila el nivel 1); la versión 1
+          falló por memoria de GPU, la versión 2 está en ejecución
     - [x] Verificar la causa de la pérdida del codificador construyéndolo (R-124, solo evaluación)
     - [ ] Repetir los tiempos de host con la máquina fría
   - **Criterios de aceptación**:
-    - Tabla ms por fase que sume los ~0.85 ms medidos en run-e-batch
+    - Tabla ms por fase que sume los ~0.85 ms medidos en run-e-batch (CUMPLIDO: 0.742 + 0.047 + 0.041 +
+      0.102 = 0.93 ms alrededor de los kernels)
     - Decisión por componente del CM: se queda si aporta >= 1-2 % de bpb
     - Pérdida de bpb de top-k y de la cabeza de dos niveles con su intervalo
 
@@ -3334,8 +3352,8 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
   - 326 unit + 3 lint + 6 integración; con pesos reales 20/20 de `roundtrip.rs` y 2/2 de `api_parity.rs`
 
 **Estado de la fase**: ABIERTA el 2026-12-03. R-117 PARCIAL (parte local medida el mismo día; de las dos medidas
-de GPU, el reparto en T4 arrancó en Kaggle tras horas en cola y la cabeza de dos niveles falló por memoria y está
-reenviada); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux pendiente); el resto sin empezar.
+de GPU, el reparto en T4 está MEDIDO — host 41.5 %, kernels 48 %, y predice que la regla de parada salta tras
+R-119 — y la cabeza de dos niveles falló por memoria y está reenviada); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux pendiente); el resto sin empezar.
 
 ---
 
@@ -3702,3 +3720,4 @@ reenviada); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux
 | 2026-12-03 | R-117 parte local (`docs/internal/research/fase21-baseline-2026-12-03.md`, `data/benchmark/results/cm-ablation-2026-12-03/`): host 1.57 ms por token-stream (hilo), los dos softmax 64-77 %; en CPU la fase A es solo el 6.6-9.9 % del reloj; el CM vale 0.6-1.5 % en prosa, 8 % en apache y 77 % en facturae (match 44 %); run / word / segment no aportan; top-K 1024-4096 cuesta <= 1.6 % con cola plana. Hallazgo: el codificador de rango pierde 0.07-0.12 bits por token (+3.3..+3.6 % en prosa, +17..+22 % en facturae y apache) -> R-124 propuesta. Añadidos: temporizadores de subfase en el lockstep y comando `cm-ablate`. 319 unit + 3 lint + 6 integración; sha256 idéntico con y sin temporizadores |
 | 2026-12-03 | R-117 parte 2 (`docs/internal/research/fase21-r117-part2-2026-12-03.md`, `data/benchmark/results/range-coder-wide-2026-12-03/`): codificador de rango de 64 bits construido en `domain/coder.rs` y MEDIDO dentro de `cm-ablate` (solo evaluación, ningún archivo lo usa): el flujo real queda a menos de 6 bits del límite de la CDF y el archivo proyectado baja -3.2..-3.4 % en prosa de 100 KB, -4.5 % en enwik8 10 KB, **-12.5 % en facturae y -15.6 % en apache** (lo derivado era -15..-20 %); el flujo de 32 bits de la sonda coincide con el archivo real en los cinco ficheros. Residuo en logs / XML: el suelo de la CDF (frecuencia mínima 1 de 2^24 para 50,280 tokens, +0.7..+0.9 %). R-124 sigue PROPUESTA (decisión de formato). Kernels `fase21-host-split` y `two-level-head` escritos y enviados a Kaggle; quedaron en la cola de GPU sin arrancar: reparto en T4 y cabeza de dos niveles SIN MEDIR. Temporizadores nuevos en la ruta del plugin (`REDUKT_GPU_TIMING=1`, sin compilar aún con CUDA). 324 unit + 3 lint + 6 integración |
 | 2026-12-03 | **R-124 HECHA: codificador de rango de 64 bits en el formato** (`docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`, `data/benchmark/results/range-coder-r124-2026-12-03/`). El dueño aprobó el cambio de formato. Bit 7 de PROFILE = WIDE_CODER (rango de 64 bits, total de CDF 2^28, cola mínima); lo escriben todos los codificadores y todo decodificador lo lee de la cabecera; los archivos anteriores siguen decodificando y `compress --coder 32` los reproduce byte a byte. Total de CDF elegido con un barrido medido 2^24..2^30 (2^24: +0.7..+0.9 % en logs y XML; 2^30: +0.05..+0.10 % en prosa; 2^28 a menos de 0.06 % del óptimo en cada fichero). Archivos reales: enwik8 10 KB 1,241 -> 1,184 B (-4.6 %), enwik8 100 KB -3.2 %, dickens 100 KB -3.4 %, facturae **-13.2 %**, apache 50 KB **-16.3 %**; flujo a +0.11 % como mucho de la longitud ideal. Sin verificar: Windows == Linux con el codificador nuevo, ruta del plugin GPU; todas las tablas de referencia son anteriores y quedan como cotas superiores. No cambia el veredicto de la Fase 20. Kaggle: `fase21-host-split` arrancó; `two-level-head` v1 se quedó sin memoria de GPU (16 ventanas de 4096 tokens por lote en el scan de referencia), v2 reenviada con 2. 326 unit + 3 lint + 6 integración; 20/20 y 2/2 con pesos reales |
+| 2026-12-03 | **R-117: reparto de host en T4 MEDIDO** (Kaggle, `data/benchmark/results/fase21-host-split-t4/run-1/`, `fase21-r117-part2-2026-12-03.md` sección 3). Por token-stream con N=128: 1.789 ms = host 0.742 (41.5 %) + kernels de GPU 0.858 (48 %) + copias 0.088 (5 %) + resto 0.102 (6 %); 559 tok/s. Las transferencias de logits no son el problema; el host es cómputo (dos softmax, 74 % del tiempo de hilo, sobre 2 núcleos físicos); los kernels cuestan lo mismo por fila con N = 12 / 32 / 128. Techos por separado: R-118 1.14x, R-119 perfecta 1.71x, kernels infinitos 1.92x. Las medidas predicen que la regla de parada de la fase salta tras R-119 sola: decisión del dueño (evaluar tras R-119 + R-121, o detener). El plugin CUDA con temporizadores compiló a la primera; batch == single y roundtrip 128/128 |

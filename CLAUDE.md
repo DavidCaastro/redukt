@@ -111,10 +111,18 @@ is within 0.06 % of the best on every file. `compress --coder 32` (single file) 
 for byte. NOT verified: Windows == Linux on a new-coder archive (no Linux toolchain locally; the old fixtures are
 still reproduced with `--coder 32`), the GPU plugin path, and **every benchmark table below, which predates
 R-124** (10 KB windows, whole files, T4 curves, short messages: upper bounds until re-measured). PROFILE has no
-reserved bit left. It is ratio at zero compute and does not change the Fase 20 verdict. Still open in R-117: host
-split on the T4 (`notebooks/fase21-host-split.py`, pinned to the commit before R-124; started running on Kaggle
-after hours in the queue) and the two-level head (`notebooks/two-level-head.py`: version 1 ran out of GPU memory
-in the reference Mamba scan, version 2 pushed with 2 windows per batch); nothing measured yet. Tools: `compress` /
+reserved bit left. It is ratio at zero compute and does not change the Fase 20 verdict. **R-117 host split on the T4, MEASURED
+2026-12-03** (Kaggle, `fase21-r117-part2-2026-12-03.md` section 3, `data/benchmark/results/fase21-host-split-t4/run-1/`;
+plugin F32, 4 vCPU, one run per configuration): per token-stream at N=128, **1.789 ms = host Phase A 0.742 (41.5 %)
++ GPU kernels 0.858 (48 %) + device-to-host copy 0.047 + host copy of the logits 0.041 + other 0.102**; 559 tok/s.
+The transfers are 5 % (not the problem R-110 assumed); the host wall is compute (two softmaxes = 74 % of 2.91 ms of
+thread time, on 2 physical cores); **the kernels cost the same per row at N = 12 / 32 / 128 (0.98 / 0.79 / 0.86 ms)**,
+which is why tok/s are flat with N. Ceilings, each alone (DERIVED): R-118 1.14x, R-119 perfect 1.71x (955 tok/s),
+infinitely fast kernels 1.92x, R-119 perfect + 10x kernels 6.5x. **The measurements predict that the phase's stop
+rule fires after R-119 alone** (the product would sit on the flat per-row kernel cost): evaluate it after R-119 +
+R-121 together or stop — owner's decision, not taken. Still open in R-117: the two-level head
+(`notebooks/two-level-head.py`: version 1 ran out of GPU memory in the reference Mamba scan, version 2 pushed
+with 2 windows per batch). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
 64-bit coder on the old CDF and the product coder, and scores CDF totals 2^25..2^30 (evaluation only).

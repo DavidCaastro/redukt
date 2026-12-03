@@ -1,0 +1,126 @@
+$ /kaggle/working/redukt/target/maxperf/redukt decompress --input-dir '/kaggle/working/out/c12' --output-dir '/kaggle/working/out/d12' --jobs 12 --weights /kaggle/working/redukt/weights/mamba-130m --no-governor
+[decompress] lockstep batch: 12 archives, 12 streams
+[redukt-gpu-cuda] init: weights=/kaggle/working/redukt/weights/mamba-130m/model.rbin device=0
+[redukt-gpu-cuda] rbin v2: d=768 di=1536 ds=16 dc=4 dr=48 nl=24 vs=50280 flags=0x00 tok=1
+[redukt-gpu-cuda] loaded layer 8/24
+[redukt-gpu-cuda] loaded layer 16/24
+[redukt-gpu-cuda] loaded layer 24/24
+[redukt-gpu-cuda] ready: vocab=50280 d_model=768 n_layer=24 abi=2 | GPU 663/14912 MB used
+[plugin] loaded: cuda-mamba (vocab=50280, d_model=768, tokenizer=Bpe("/kaggle/working/redukt/weights/mamba-130m"), abi=2)
+[mamba-bpe] loading from /kaggle/working/redukt/weights/mamba-130m/tokenizer.json ...
+[mamba-bpe] added 13 synthetic byte tokens (IDs 50254..50266)
+[mamba-bpe] loaded: 50267 vocab entries, 50009 merges
+[lockstep] model loaded in 0.6s: backbone plugin, profile F32, vocab 50280; 12 streams x ~2.2 MB (state+scratch 0.0 MB, buffers+CM 2.2 MB) = ~27 MB, 4 pool threads
+[redukt-gpu-cuda] batch pool: 12 streams
+[plugin] batch pool: 12 slots (FFI v2, abi 2)
+
+[lockstep] 0 files done | 12 active | 588 tokens | 585.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1188 tokens | 589.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1788 tokens | 591.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2388 tokens | 591.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2988 tokens | 592.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3588 tokens | 592.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4176 tokens | 591.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4776 tokens | 591.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5364 tokens | 590.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5952 tokens | 589.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6552 tokens | 589.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7152 tokens | 590.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7752 tokens | 590.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8352 tokens | 590.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8952 tokens | 591.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9552 tokens | 591.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10152 tokens | 591.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10752 tokens | 591.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11340 tokens | 591.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11928 tokens | 590.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12528 tokens | 590.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13128 tokens | 590.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13716 tokens | 590.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14304 tokens | 590.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14904 tokens | 590.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15504 tokens | 590.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16104 tokens | 590.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16704 tokens | 590.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17304 tokens | 591.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17880 tokens | 590.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18480 tokens | 590.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19080 tokens | 590.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19680 tokens | 590.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20280 tokens | 590.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20880 tokens | 591.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21480 tokens | 591.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22080 tokens | 591.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22680 tokens | 591.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23268 tokens | 591.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23844 tokens | 590.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24444 tokens | 590.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25044 tokens | 590.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25632 tokens | 590.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26232 tokens | 590.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26820 tokens | 590.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27420 tokens | 590.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 28020 tokens | 590.6 tok/s aggregate   
+[decompress] w008.10k.rdkt -> w008.10k (10240 bytes, CRC-32 verified OK, 2358 tokens, 49.2 tok/s)   
+
+[lockstep] 1 files done | 11 active | 28593 tokens | 590.1 tok/s aggregate   
+[decompress] w009.10k.rdkt -> w009.10k (10240 bytes, CRC-32 verified OK, 2426 tokens, 49.2 tok/s)   
+
+[lockstep] 2 files done | 10 active | 29134 tokens | 588.9 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29644 tokens | 587.2 tok/s aggregate   
+[decompress] w001.10k.rdkt -> w001.10k (10240 bytes, CRC-32 verified OK, 2510 tokens, 49.3 tok/s)   
+
+[lockstep] 3 files done | 9 active | 30127 tokens | 585.1 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30595 tokens | 582.8 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 31063 tokens | 580.5 tok/s aggregate   
+[decompress] w004.10k.rdkt -> w004.10k (10240 bytes, CRC-32 verified OK, 2668 tokens, 49.4 tok/s)   
+
+[lockstep] 4 files done | 8 active | 31602 tokens | 579.7 tok/s aggregate   
+[decompress] w003.10k.rdkt -> w003.10k (10240 bytes, CRC-32 verified OK, 2745 tokens, 49.9 tok/s)   
+
+[lockstep] 5 files done | 7 active | 32181 tokens | 579.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32727 tokens | 578.9 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33273 tokens | 578.3 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33819 tokens | 577.6 tok/s aggregate   
+[decompress] w002.10k.rdkt -> w002.10k (10240 bytes, CRC-32 verified OK, 3073 tokens, 51.8 tok/s)   
+
+[decompress] w006.10k.rdkt -> w006.10k (10240 bytes, CRC-32 verified OK, 3078 tokens, 51.9 tok/s)   
+
+[lockstep] 7 files done | 5 active | 34333 tokens | 576.5 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34768 tokens | 574.1 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 35203 tokens | 571.8 tok/s aggregate   
+[decompress] w007.10k.rdkt -> w007.10k (10240 bytes, CRC-32 verified OK, 3280 tokens, 53.2 tok/s)   
+
+[decompress] w005.10k.rdkt -> w005.10k (10240 bytes, CRC-32 verified OK, 3296 tokens, 53.3 tok/s)   
+
+[lockstep] 9 files done | 3 active | 35544 tokens | 568.1 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35859 tokens | 564.1 tok/s aggregate   
+[decompress] w011.10k.rdkt -> w011.10k (10240 bytes, CRC-32 verified OK, 3486 tokens, 54.8 tok/s)   
+
+[decompress] w010.10k.rdkt -> w010.10k (10240 bytes, CRC-32 verified OK, 3536 tokens, 55.2 tok/s)   
+
+[lockstep] 11 files done | 1 active | 36047 tokens | 558.2 tok/s aggregate   
+[decompress] w000.10k.rdkt -> w000.10k (10240 bytes, CRC-32 verified OK, 3611 tokens, 55.8 tok/s)   
+
+[plugin] forward_batch: 3610 calls, 36055 token-streams; device call 1.0371 ms + host copy 0.0282 ms per token-stream (wall)
+[redukt-gpu-cuda] timing: 3610 calls, 36055 rows; kernels 0.9878 ms + d2h copy 0.0492 ms per row (9.866 + 0.491 ms per call)
+[redukt-gpu-cuda] freed
+[decompress] lockstep phases: CM+coder 26.3s, forward 38.4s, other 0.0s
+[decompress] host phases: biases 0.154, combine 0.121, cdf 1.268, coder 0.000, softmax 0.837, update 0.329 = 2.709 ms per token-stream (thread time)
+
+[decompress] results (12 files, 1 model group(s), 65.4s total):
+  file                                    input     output            tokens     tok/s status
+  w008.10k.rdkt                           10240      10240              2358      49.2 OK
+  w009.10k.rdkt                           10240      10240              2426      49.2 OK
+  w001.10k.rdkt                           10240      10240              2510      49.3 OK
+  w004.10k.rdkt                           10240      10240              2668      49.4 OK
+  w003.10k.rdkt                           10240      10240              2745      49.9 OK
+  w002.10k.rdkt                           10240      10240              3073      51.8 OK
+  w006.10k.rdkt                           10240      10240              3078      51.9 OK
+  w007.10k.rdkt                           10240      10240              3280      53.2 OK
+  w005.10k.rdkt                           10240      10240              3296      53.3 OK
+  w011.10k.rdkt                           10240      10240              3486      54.8 OK
+  w010.10k.rdkt                           10240      10240              3536      55.2 OK
+  w000.10k.rdkt                           10240      10240              3611      55.8 OK
+  TOTAL                                  122880     122880
+[decompress] 12/12 succeeded; 36067 tokens in 64.7s of lockstep = 557.2 tok/s aggregate (5.5 s/file wall)
