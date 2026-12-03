@@ -120,9 +120,13 @@ thread time, on 2 physical cores); **the kernels cost the same per row at N = 12
 which is why tok/s are flat with N. Ceilings, each alone (DERIVED): R-118 1.14x, R-119 perfect 1.71x (955 tok/s),
 infinitely fast kernels 1.92x, R-119 perfect + 10x kernels 6.5x. **The measurements predict that the phase's stop
 rule fires after R-119 alone** (the product would sit on the flat per-row kernel cost): evaluate it after R-119 +
-R-121 together or stop — owner's decision, not taken. Still open in R-117: the two-level head
-(`notebooks/two-level-head.py`: version 1 ran out of GPU memory in the reference Mamba scan, version 2 pushed
-with 2 windows per batch). Tools: `compress` /
+R-121 together or stop — owner's decision, not taken. **R-117 two-level head, MEASURED 2026-12-03: gate NOT met**
+(section 4, `data/benchmark/results/two-level-head/run-1/`; K = 224, exact level 2, level 1 distilled on the frozen
+backbone, 1.49 M tokens of enwik9, backbone-only code lengths): best variant (k-means clusters + 1,024-unit layer,
+24-30x fewer head multiply-adds) **+12.7 % on enwik8, +13.2 % on unseen enwik9, +28 % on dickens, 2.3-5.6x the bits
+on invoice XML and logs**; the cheap linear variant (112-126x fewer) +27 % on enwik8. R-122 (condition <= +5 %)
+has no support and stays closed unless a different design (joint backbone training, more data, larger K — not
+run) shows the loss. R-117 is done. Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
 64-bit coder on the old CDF and the product coder, and scores CDF totals 2^25..2^30 (evaluation only).

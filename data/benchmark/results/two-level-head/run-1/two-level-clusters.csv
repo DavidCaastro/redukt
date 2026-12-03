@@ -1,0 +1,4 @@
+clustering,clusters_used,min_size,median_size,max_size
+freq-rank,224,105,225,225
+kmeans,224,1,38,4952
+kmeans-cap448,224,1,142,448

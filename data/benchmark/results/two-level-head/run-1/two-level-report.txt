@@ -1,0 +1,130 @@
+device cuda; chunk 4096; K 224; smoke False
+
+========================================================================
+  1. Data   [t+0.0 min]
+========================================================================
+  train: 16 windows, 5,120,000 bytes
+  eval enwik8-500k                500,000 bytes
+  eval enwik9-tail-500k           500,000 bytes
+  eval dickens-500k               500,007 bytes
+  eval facturae-batch.xml          38,371 bytes
+  eval ubl-invoice-batch.xml       81,558 bytes
+  eval apache-access.log          171,239 bytes
+  eval linux-syslog.log           216,485 bytes
+  eval openssh-auth.log           225,216 bytes
+
+========================================================================
+  2. Backbone   [t+0.3 min]
+========================================================================
+  head(backbone(x)) vs model(x).logits: max abs diff 0.00e+00
+
+========================================================================
+  3. Hidden states (frozen backbone)   [t+0.8 min]
+========================================================================
+  train: 1,494,145 tokens in 1608 s (929 tok/s)
+  eval enwik8-500k: 137,855 tokens   [t+30.1 min]
+  eval enwik9-tail-500k: 140,136 tokens   [t+32.5 min]
+  eval dickens-500k: 129,196 tokens   [t+34.9 min]
+  eval facturae-batch.xml: 12,633 tokens   [t+35.2 min]
+  eval ubl-invoice-batch.xml: 32,989 tokens   [t+35.8 min]
+  eval apache-access.log: 61,100 tokens   [t+36.9 min]
+  eval linux-syslog.log: 85,231 tokens   [t+38.5 min]
+  eval openssh-auth.log: 85,383 tokens   [t+40.0 min]
+
+========================================================================
+  4. Clusterings   [t+40.0 min]
+========================================================================
+  freq-rank        clusters used  224  size min/median/max 105/225/225
+  kmeans           clusters used  224  size min/median/max 1/38/4952
+  kmeans-cap448    clusters used  224  size min/median/max 1/142/448
+
+========================================================================
+  5a. Before training (level 1 = mean head row + log size)   [t+40.0 min]
+========================================================================
+  enwik8-500k freq-rank        linear     +61.49 %
+  enwik8-500k freq-rank        mlp1024   +179.68 %
+  enwik8-500k kmeans           linear     +88.60 %
+  enwik8-500k kmeans           mlp1024   +191.94 %
+  enwik8-500k kmeans-cap448    linear    +102.85 %
+  enwik8-500k kmeans-cap448    mlp1024   +174.08 %
+
+========================================================================
+  5. Distillation of level 1   [t+40.1 min]
+========================================================================
+  step 200/2920 epoch 0  soft cross-entropy (nats): freq-rank/lin 2.0645  freq-rank/mlp 1.9665  kmeans/lin 1.8594  kmeans/mlp 1.7688  kmeans-cap/lin 2.1779  kmeans-cap/mlp 2.0638
+  step 400/2920 epoch 0  soft cross-entropy (nats): freq-rank/lin 2.0874  freq-rank/mlp 1.9320  kmeans/lin 1.7581  kmeans/mlp 1.6420  kmeans-cap/lin 2.0764  kmeans-cap/mlp 1.9344
+  step 600/2920 epoch 0  soft cross-entropy (nats): freq-rank/lin 2.0125  freq-rank/mlp 1.8382  kmeans/lin 1.7088  kmeans/mlp 1.5897  kmeans-cap/lin 1.9729  kmeans-cap/mlp 1.8296
+  step 800/2920 epoch 1  soft cross-entropy (nats): freq-rank/lin 2.0748  freq-rank/mlp 1.8703  kmeans/lin 1.7180  kmeans/mlp 1.5759  kmeans-cap/lin 1.9860  kmeans-cap/mlp 1.8229
+  step 1000/2920 epoch 1  soft cross-entropy (nats): freq-rank/lin 1.9971  freq-rank/mlp 1.7782  kmeans/lin 1.6174  kmeans/mlp 1.4770  kmeans-cap/lin 1.9104  kmeans-cap/mlp 1.7345
+  step 1200/2920 epoch 1  soft cross-entropy (nats): freq-rank/lin 1.9588  freq-rank/mlp 1.7346  kmeans/lin 1.6103  kmeans/mlp 1.4588  kmeans-cap/lin 1.8877  kmeans-cap/mlp 1.6983
+  step 1400/2920 epoch 1  soft cross-entropy (nats): freq-rank/lin 2.0199  freq-rank/mlp 1.7933  kmeans/lin 1.6781  kmeans/mlp 1.5187  kmeans-cap/lin 1.9670  kmeans-cap/mlp 1.7712
+  step 1600/2920 epoch 2  soft cross-entropy (nats): freq-rank/lin 1.9978  freq-rank/mlp 1.7441  kmeans/lin 1.6454  kmeans/mlp 1.4757  kmeans-cap/lin 1.9159  kmeans-cap/mlp 1.7108
+  step 1800/2920 epoch 2  soft cross-entropy (nats): freq-rank/lin 2.0163  freq-rank/mlp 1.7395  kmeans/lin 1.6457  kmeans/mlp 1.4619  kmeans-cap/lin 1.9401  kmeans-cap/mlp 1.7124
+  step 2000/2920 epoch 2  soft cross-entropy (nats): freq-rank/lin 2.0194  freq-rank/mlp 1.7250  kmeans/lin 1.6423  kmeans/mlp 1.4471  kmeans-cap/lin 1.9284  kmeans-cap/mlp 1.6880
+  step 2200/2920 epoch 3  soft cross-entropy (nats): freq-rank/lin 1.9987  freq-rank/mlp 1.6787  kmeans/lin 1.6115  kmeans/mlp 1.4078  kmeans-cap/lin 1.8979  kmeans-cap/mlp 1.6452
+  step 2400/2920 epoch 3  soft cross-entropy (nats): freq-rank/lin 2.0563  freq-rank/mlp 1.7366  kmeans/lin 1.6974  kmeans/mlp 1.4784  kmeans-cap/lin 1.9799  kmeans-cap/mlp 1.7175
+  step 2600/2920 epoch 3  soft cross-entropy (nats): freq-rank/lin 1.9580  freq-rank/mlp 1.6378  kmeans/lin 1.5872  kmeans/mlp 1.3760  kmeans-cap/lin 1.8576  kmeans-cap/mlp 1.5954
+  step 2800/2920 epoch 3  soft cross-entropy (nats): freq-rank/lin 1.9869  freq-rank/mlp 1.6931  kmeans/lin 1.6072  kmeans/mlp 1.4054  kmeans-cap/lin 1.8889  kmeans-cap/mlp 1.6349
+  step 2920/2920 epoch 3  soft cross-entropy (nats): freq-rank/lin 1.9804  freq-rank/mlp 1.6636  kmeans/lin 1.6040  kmeans/mlp 1.3933  kmeans-cap/lin 1.9041  kmeans-cap/mlp 1.6306
+
+========================================================================
+  6. Held-out loss of the two-level head against the full head   [t+44.6 min]
+========================================================================
+  enwik8-500k: 137,855 tokens, full head 0.9339 bpb
+    freq-rank        linear   +33.408 %  [+32.159, +34.907]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +24.511 %  [+23.481, +25.573]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +18.855 %  [+18.134, +19.725]  head MAC 0.60 M (x64 fewer)
+    kmeans           mlp1024  +12.701 %  [+12.126, +13.291]  head MAC 1.45 M (x27 fewer)
+    kmeans-cap448    linear   +27.373 %  [+26.326, +28.435]  head MAC 0.34 M (x114 fewer)
+    kmeans-cap448    mlp1024  +19.352 %  [+18.610, +20.220]  head MAC 1.18 M (x33 fewer)
+  enwik9-tail-500k: 140,136 tokens, full head 0.9952 bpb
+    freq-rank        linear   +33.968 %  [+32.327, +35.900]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +25.364 %  [+24.163, +26.699]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +19.307 %  [+18.391, +20.233]  head MAC 0.60 M (x64 fewer)
+    kmeans           mlp1024  +13.214 %  [+12.548, +13.866]  head MAC 1.44 M (x27 fewer)
+    kmeans-cap448    linear   +27.430 %  [+26.244, +28.617]  head MAC 0.34 M (x114 fewer)
+    kmeans-cap448    mlp1024  +19.759 %  [+18.865, +20.722]  head MAC 1.18 M (x33 fewer)
+  dickens-500k: 129,196 tokens, full head 1.0153 bpb
+    freq-rank        linear   +52.174 %  [+50.002, +54.916]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +44.618 %  [+42.470, +47.348]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +29.652 %  [+27.797, +32.143]  head MAC 0.46 M (x84 fewer)
+    kmeans           mlp1024  +27.998 %  [+26.246, +30.261]  head MAC 1.30 M (x30 fewer)
+    kmeans-cap448    linear   +35.205 %  [+33.149, +37.929]  head MAC 0.31 M (x126 fewer)
+    kmeans-cap448    mlp1024  +31.135 %  [+29.112, +33.637]  head MAC 1.15 M (x34 fewer)
+  facturae-batch.xml: 12,633 tokens, full head 0.2250 bpb
+    freq-rank        linear   +575.402 %  [+404.887, +846.527]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +559.419 %  [+386.444, +840.306]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +252.409 %  [+178.127, +373.341]  head MAC 0.76 M (x51 fewer)
+    kmeans           mlp1024  +193.756 %  [+138.081, +288.458]  head MAC 1.60 M (x24 fewer)
+    kmeans-cap448    linear   +485.881 %  [+336.759, +718.104]  head MAC 0.35 M (x110 fewer)
+    kmeans-cap448    mlp1024  +457.470 %  [+319.449, +674.802]  head MAC 1.20 M (x32 fewer)
+  ubl-invoice-batch.xml: 32,989 tokens, full head 0.4018 bpb
+    freq-rank        linear   +351.595 %  [+290.353, +422.585]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +336.867 %  [+281.366, +411.008]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +152.879 %  [+127.636, +186.604]  head MAC 0.64 M (x60 fewer)
+    kmeans           mlp1024  +128.496 %  [+105.370, +156.803]  head MAC 1.48 M (x26 fewer)
+    kmeans-cap448    linear   +292.972 %  [+243.171, +360.559]  head MAC 0.34 M (x114 fewer)
+    kmeans-cap448    mlp1024  +240.358 %  [+201.286, +296.791]  head MAC 1.18 M (x33 fewer)
+  apache-access.log: 61,100 tokens, full head 0.1711 bpb
+    freq-rank        linear   +969.942 %  [+845.095, +1111.529]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +956.702 %  [+837.784, +1092.996]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +518.422 %  [+455.627, +595.386]  head MAC 0.58 M (x66 fewer)
+    kmeans           mlp1024  +464.881 %  [+407.300, +529.884]  head MAC 1.43 M (x27 fewer)
+    kmeans-cap448    linear   +514.655 %  [+453.257, +587.161]  head MAC 0.31 M (x126 fewer)
+    kmeans-cap448    mlp1024  +508.365 %  [+444.156, +583.095]  head MAC 1.15 M (x34 fewer)
+  linux-syslog.log: 85,231 tokens, full head 0.2415 bpb
+    freq-rank        linear   +686.365 %  [+590.543, +810.832]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +602.839 %  [+518.055, +713.439]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +290.236 %  [+250.674, +335.514]  head MAC 0.57 M (x68 fewer)
+    kmeans           mlp1024  +294.761 %  [+254.033, +344.615]  head MAC 1.41 M (x27 fewer)
+    kmeans-cap448    linear   +352.567 %  [+303.885, +412.326]  head MAC 0.32 M (x121 fewer)
+    kmeans-cap448    mlp1024  +321.608 %  [+279.498, +373.498]  head MAC 1.16 M (x33 fewer)
+  openssh-auth.log: 85,383 tokens, full head 0.2091 bpb
+    freq-rank        linear   +864.503 %  [+748.377, +1009.542]  head MAC 0.34 M (x112 fewer)
+    freq-rank        mlp1024  +775.492 %  [+671.349, +909.599]  head MAC 1.19 M (x32 fewer)
+    kmeans           linear   +391.850 %  [+342.468, +456.201]  head MAC 0.64 M (x60 fewer)
+    kmeans           mlp1024  +352.562 %  [+308.280, +407.198]  head MAC 1.49 M (x26 fewer)
+    kmeans-cap448    linear   +500.557 %  [+433.918, +587.099]  head MAC 0.34 M (x115 fewer)
+    kmeans-cap448    mlp1024  +458.573 %  [+399.115, +539.513]  head MAC 1.18 M (x33 fewer)
+
+DONE in 45.0 min

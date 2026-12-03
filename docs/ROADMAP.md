@@ -21,13 +21,13 @@ condicionada a medida.
 
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
-| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PARCIAL (2026-12-03): parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: **reparto en T4 MEDIDO** (host 41.5 %, kernels 48 %, copias 5 %, resto 6 %; los kernels no se abaratan con el lote) y `two-level-head` falló por memoria de GPU (versión 2 reenviada) |
+| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | HECHO (2026-12-03; resumen al final de esta celda). Parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: **reparto en T4 MEDIDO** (host 41.5 %, kernels 48 %, copias 5 %, resto 6 %; los kernels no se abaratan con el lote) y **cabeza de dos niveles MEDIDA: +12.7 % en el mejor caso, no cumple el umbral de +5 %** (R-122 sin apoyo) |
 | — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28; pendiente puerta Windows == Linux y volver a medir las tablas de referencia |
-| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | CONDICIONADA a R-117 |
-| 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | CONDICIONADA a R-117 |
+| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | R-117 hecha: techo medido en T4 1.14x de tok/s (DERIVADO); decisión del dueño |
+| 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | R-117 hecha: techo 1.71x aun perfecta, y las medidas predicen que la regla de parada salta tras ella sola; decisión del dueño |
 | 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
 | 5 | R-121 — kernels de decodificación (estado BF16, tensor cores, N alto) | descompresión <= $1/GB | CONDICIONADA a R-120 |
-| 6 | R-122 — cabeza de salida factorizada destilada | -30 % FLOPs y ~110x menos trabajo sobre vocabulario; CPU de referencia | CONDICIONADA a R-117 (pérdida <= +5 %) |
+| 6 | R-122 — cabeza de salida factorizada destilada | -30 % FLOPs y ~110x menos trabajo sobre vocabulario; CPU de referencia | CONDICIÓN NO CUMPLIDA (2026-12-03): la cabeza de dos niveles medida en R-117 pierde +12.7 % en el mejor caso; cerrada salvo diseño distinto |
 | 7 | R-123 — cara a cara con ts_zip y paq8px, coste por GB medido; enrutador fuera de prosa | si hay producto de texto | CONDICIONADA a R-120 |
 
 **Lo que NO cambia**: el veredicto de la Fase 20 sigue vigente hasta que se midan los gates de la Fase 21; nada
@@ -3200,11 +3200,20 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 > **Regla de parada**: R-119 sin escalado con N -> la fase se detiene.
 
 - R-117: Medir antes de construir
-  - **Estado**: PARCIAL (2026-12-03) — parte local MEDIDA, informe y línea base en
+  - **Estado**: HECHO (2026-12-03; solo queda repetir tiempos de host con la máquina fría, de lo que ya no depende
+    ninguna decisión) — parte local MEDIDA, informe y línea base en
     `docs/internal/research/fase21-baseline-2026-12-03.md`, datos en
     `data/benchmark/results/cm-ablation-2026-12-03/`. Reparto de host en T4 MEDIDO el mismo día
     (`fase21-r117-part2-2026-12-03.md` sección 3, `data/benchmark/results/fase21-host-split-t4/run-1/`).
-    Pendiente: cabeza de dos niveles (`notebooks/two-level-head.py`, versión 2 en Kaggle; sección 4)
+    Cabeza de dos niveles MEDIDA el mismo día (sección 4, `data/benchmark/results/two-level-head/run-1/`):
+    **no cumple el umbral de +5 %**
+  - **Resultado de la cabeza de dos niveles (Kaggle T4, K = 224, nivel 2 exacto, nivel 1 destilado sobre el
+    backbone congelado, 1.49 M tokens de enwik9, 4 épocas; longitudes de solo backbone)**: mejor variante
+    (k-means sobre las filas de la cabeza + capa oculta de 1,024, 24-30x menos multiplicaciones en la cabeza):
+    **+12.7 %** [+12.1, +13.3] en enwik8, +13.2 % en enwik9 no visto, **+28.0 %** en dickens, y entre **2.3x y
+    5.6x los bits** en facturas XML y logs; la variante barata (lineal, 112-126x menos) +27 % en enwik8. El
+    agrupamiento pesa más que el estudiante. Límites: los estudiantes seguían mejorando al parar, solo vieron
+    5 MB de Wikipedia, K fijo, backbone congelado. **R-122 queda sin apoyo de R-117**
   - **Resultado en T4 + 4 vCPU (Kaggle, plugin F32, 128 ventanas de 10 KB, una ejecución por configuración)**:
     - Reloj por token-stream con N=128: **1.789 ms = host (fase A) 0.742 (41.5 %) + kernels de GPU 0.858
       (48.0 %) + copia dispositivo -> host 0.047 + copia de logits en host 0.041 (4.9 % entre las dos) + resto
@@ -3247,16 +3256,16 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
           backbone solo, en enwik8 10 KB y 100 KB, dickens 100 KB, facturae 39 KB y apache 50 KB
     - [x] Pérdida de top-K + masa de escape con cola plana (K = 64, 256, 1024, 4096), en Rust sobre el pipeline
           completo
-    - [ ] Offline (PyTorch, T4): cabeza de dos niveles destilada sobre el backbone congelado — kernel escrito
-          (nivel 2 exacto con las filas originales de la cabeza, solo se destila el nivel 1); la versión 1
-          falló por memoria de GPU, la versión 2 está en ejecución
+    - [x] Offline (PyTorch, T4): cabeza de dos niveles destilada sobre el backbone congelado — kernel escrito
+          (nivel 2 exacto con las filas originales de la cabeza, solo se destila el nivel 1): medido el
+          2026-12-03 (versión 2 del kernel), +12.7 % en el mejor caso
     - [x] Verificar la causa de la pérdida del codificador construyéndolo (R-124, solo evaluación)
     - [ ] Repetir los tiempos de host con la máquina fría
   - **Criterios de aceptación**:
     - Tabla ms por fase que sume los ~0.85 ms medidos en run-e-batch (CUMPLIDO: 0.742 + 0.047 + 0.041 +
       0.102 = 0.93 ms alrededor de los kernels)
     - Decisión por componente del CM: se queda si aporta >= 1-2 % de bpb
-    - Pérdida de bpb de top-k y de la cabeza de dos niveles con su intervalo
+    - Pérdida de bpb de top-k y de la cabeza de dos niveles con su intervalo (CUMPLIDO)
 
 - R-118: Host sin trabajo duplicado (palanca A)
   - **Estado**: CONDICIONADA a R-117 — acotada por R-117: en CPU vale como mucho un 7-10 % de reloj; unir los dos
@@ -3290,7 +3299,10 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
   - **Criterio**: descompresión <= $1 por GB bruto en la GPU de mejor $/GB medida
 
 - R-122: Cabeza de salida factorizada (palanca E)
-  - **Estado**: CONDICIONADA a R-117 (pérdida de bpb <= +5 %)
+  - **Estado**: CONDICIÓN NO CUMPLIDA (2026-12-03) — R-117 midió la cabeza de dos niveles (K = 224, nivel 1
+    destilado, backbone congelado): +12.7 % en enwik8 en el mejor caso, +28 % en dickens, 2.3-5.6x en XML y logs
+    (`fase21-r117-part2-2026-12-03.md` sección 4). Cerrada salvo que un diseño distinto (entrenamiento conjunto
+    del backbone, más datos, K mayor) muestre la pérdida; ese experimento no se ha hecho
   - **Qué**: predecir el token como dos factores (~224 x ~224) con una cabeza destilada sobre el backbone
     congelado; el CM y el coder pasan a trabajar sobre los factores. Perfil nuevo en la cabecera
   - **Criterio**: BPB dentro del presupuesto en enwik8 + 2 ficheros; forward de CPU >= 1.3x; todos los gates de
@@ -3351,9 +3363,9 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     T4, 480 mensajes cortos), todas anteriores a R-124
   - 326 unit + 3 lint + 6 integración; con pesos reales 20/20 de `roundtrip.rs` y 2/2 de `api_parity.rs`
 
-**Estado de la fase**: ABIERTA el 2026-12-03. R-117 PARCIAL (parte local medida el mismo día; de las dos medidas
+**Estado de la fase**: ABIERTA el 2026-12-03. R-117 HECHA (parte local medida el mismo día; de las dos medidas
 de GPU, el reparto en T4 está MEDIDO — host 41.5 %, kernels 48 %, y predice que la regla de parada salta tras
-R-119 — y la cabeza de dos niveles falló por memoria y está reenviada); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux pendiente); el resto sin empezar.
+R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux pendiente); el resto sin empezar.
 
 ---
 
@@ -3721,3 +3733,4 @@ R-119 — y la cabeza de dos niveles falló por memoria y está reenviada); R-12
 | 2026-12-03 | R-117 parte 2 (`docs/internal/research/fase21-r117-part2-2026-12-03.md`, `data/benchmark/results/range-coder-wide-2026-12-03/`): codificador de rango de 64 bits construido en `domain/coder.rs` y MEDIDO dentro de `cm-ablate` (solo evaluación, ningún archivo lo usa): el flujo real queda a menos de 6 bits del límite de la CDF y el archivo proyectado baja -3.2..-3.4 % en prosa de 100 KB, -4.5 % en enwik8 10 KB, **-12.5 % en facturae y -15.6 % en apache** (lo derivado era -15..-20 %); el flujo de 32 bits de la sonda coincide con el archivo real en los cinco ficheros. Residuo en logs / XML: el suelo de la CDF (frecuencia mínima 1 de 2^24 para 50,280 tokens, +0.7..+0.9 %). R-124 sigue PROPUESTA (decisión de formato). Kernels `fase21-host-split` y `two-level-head` escritos y enviados a Kaggle; quedaron en la cola de GPU sin arrancar: reparto en T4 y cabeza de dos niveles SIN MEDIR. Temporizadores nuevos en la ruta del plugin (`REDUKT_GPU_TIMING=1`, sin compilar aún con CUDA). 324 unit + 3 lint + 6 integración |
 | 2026-12-03 | **R-124 HECHA: codificador de rango de 64 bits en el formato** (`docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`, `data/benchmark/results/range-coder-r124-2026-12-03/`). El dueño aprobó el cambio de formato. Bit 7 de PROFILE = WIDE_CODER (rango de 64 bits, total de CDF 2^28, cola mínima); lo escriben todos los codificadores y todo decodificador lo lee de la cabecera; los archivos anteriores siguen decodificando y `compress --coder 32` los reproduce byte a byte. Total de CDF elegido con un barrido medido 2^24..2^30 (2^24: +0.7..+0.9 % en logs y XML; 2^30: +0.05..+0.10 % en prosa; 2^28 a menos de 0.06 % del óptimo en cada fichero). Archivos reales: enwik8 10 KB 1,241 -> 1,184 B (-4.6 %), enwik8 100 KB -3.2 %, dickens 100 KB -3.4 %, facturae **-13.2 %**, apache 50 KB **-16.3 %**; flujo a +0.11 % como mucho de la longitud ideal. Sin verificar: Windows == Linux con el codificador nuevo, ruta del plugin GPU; todas las tablas de referencia son anteriores y quedan como cotas superiores. No cambia el veredicto de la Fase 20. Kaggle: `fase21-host-split` arrancó; `two-level-head` v1 se quedó sin memoria de GPU (16 ventanas de 4096 tokens por lote en el scan de referencia), v2 reenviada con 2. 326 unit + 3 lint + 6 integración; 20/20 y 2/2 con pesos reales |
 | 2026-12-03 | **R-117: reparto de host en T4 MEDIDO** (Kaggle, `data/benchmark/results/fase21-host-split-t4/run-1/`, `fase21-r117-part2-2026-12-03.md` sección 3). Por token-stream con N=128: 1.789 ms = host 0.742 (41.5 %) + kernels de GPU 0.858 (48 %) + copias 0.088 (5 %) + resto 0.102 (6 %); 559 tok/s. Las transferencias de logits no son el problema; el host es cómputo (dos softmax, 74 % del tiempo de hilo, sobre 2 núcleos físicos); los kernels cuestan lo mismo por fila con N = 12 / 32 / 128. Techos por separado: R-118 1.14x, R-119 perfecta 1.71x, kernels infinitos 1.92x. Las medidas predicen que la regla de parada de la fase salta tras R-119 sola: decisión del dueño (evaluar tras R-119 + R-121, o detener). El plugin CUDA con temporizadores compiló a la primera; batch == single y roundtrip 128/128 |
+| 2026-12-03 | **R-117: cabeza de dos niveles MEDIDA, resultado negativo** (Kaggle T4, `data/benchmark/results/two-level-head/run-1/`, `fase21-r117-part2-2026-12-03.md` sección 4). K = 224, nivel 2 exacto, nivel 1 destilado sobre el backbone congelado. Mejor variante (k-means + capa oculta): +12.7 % en enwik8, +13.2 % en enwik9 no visto, +28 % en dickens, 2.3-5.6x los bits en XML y logs; variante lineal barata +27 % en enwik8. El umbral de R-122 (<= +5 %) no se cumple en ningún fichero: R-122 queda cerrada salvo diseño distinto. La versión 1 del kernel falló por memoria de GPU (16 ventanas por lote en el scan de referencia). Con esto R-117 queda HECHA |
