@@ -8,7 +8,9 @@
 //! only when the loaded plugin implements it.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::domain::backbone::{
     Backbone, BackboneState, BackboneScratch, BackendTokenizer,
@@ -256,6 +258,33 @@ pub struct PluginBackend {
     pool: Mutex<SlotPool>,
     /// Row-major `n * vocab` logits buffer reused by `forward_multi` (R-109).
     multi_buf: Mutex<Vec<f32>>,
+    /// R-117: wall time of `forward_multi`, split into the device call and the host copy.
+    timing: BatchTiming,
+}
+
+/// Counters of the lockstep batch path, reported once when the backend is dropped.
+#[derive(Default)]
+struct BatchTiming {
+    calls: AtomicU64,
+    rows: AtomicU64,
+    ffi_nanos: AtomicU64,
+    copy_nanos: AtomicU64,
+}
+
+impl Drop for PluginBackend {
+    fn drop(&mut self) {
+        let rows = self.timing.rows.load(Ordering::Relaxed);
+        if rows == 0 {
+            return;
+        }
+        let per_row = |nanos: &AtomicU64| nanos.load(Ordering::Relaxed) as f64 / 1e6 / rows as f64;
+        eprintln!(
+            "[plugin] forward_batch: {} calls, {} token-streams; device call {:.4} ms + host copy {:.4} ms \
+             per token-stream (wall)",
+            self.timing.calls.load(Ordering::Relaxed), rows, per_row(&self.timing.ffi_nanos),
+            per_row(&self.timing.copy_nanos),
+        );
+    }
 }
 
 // SAFETY: Plugin functions are process-global, called single-threaded in codec.
@@ -292,6 +321,7 @@ impl PluginBackend {
             v2,
             pool: Mutex::new(SlotPool::default()),
             multi_buf: Mutex::new(Vec::new()),
+            timing: BatchTiming::default(),
         })
     }
 
@@ -425,12 +455,19 @@ impl Backbone for PluginBackend {
         let toks: Vec<u32> = tokens.iter().map(|&t| t as u32).collect();
         let mut buf = lock(&self.multi_buf);
         buf.resize(n * vocab, 0.0);
+        let t0 = Instant::now();
         if let Err(e) = self.forward_batch(&slots, &toks, &mut buf[..n * vocab]) {
             panic!("[plugin] forward_batch({} streams) failed: {:?}", n, e);
         }
+        let t1 = Instant::now();
         for (i, out) in out_logits.iter_mut().enumerate() {
             out.copy_from_slice(&buf[i * vocab..(i + 1) * vocab]);
         }
+        let timing = &self.timing;
+        timing.calls.fetch_add(1, Ordering::Relaxed);
+        timing.rows.fetch_add(n as u64, Ordering::Relaxed);
+        timing.ffi_nanos.fetch_add((t1 - t0).as_nanos() as u64, Ordering::Relaxed);
+        timing.copy_nanos.fetch_add(t1.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }
 
     /// R-109: allocate the device slot pool for `n` lockstep streams. A v1-only plugin can

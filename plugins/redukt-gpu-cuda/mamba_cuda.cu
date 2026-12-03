@@ -40,6 +40,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <chrono>
 #include <cuda_runtime.h>
 
 /* ---- Launch geometry ----
@@ -598,12 +599,50 @@ static void launch_layer(StatePool* p, int li, int n) {
     k_residual_add<<<blocks_for(tot), THREADS, 0, G.stream>>>(p->x, p->res, tot);
 }
 
+/* ---- Optional wall-clock split of pool_forward (R-117): REDUKT_GPU_TIMING=1 ----
+ * When enabled, one extra cudaStreamSynchronize before the device-to-host copy separates the
+ * kernels (launch + execution) from the logits transfer. It changes no result: the copy into
+ * pageable memory is synchronous anyway. Totals are printed when the pool is re-created and
+ * when the backend is freed. */
+static struct {
+    int on;                       /* -1 = environment not read yet */
+    unsigned long long calls, rows;
+    double compute_ms, d2h_ms;
+} T = { -1, 0, 0, 0.0, 0.0 };
+
+static double now_ms(void) {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+static int timing_on(void) {
+    if (T.on < 0) {
+        const char* e = getenv("REDUKT_GPU_TIMING");
+        T.on = (e && e[0] == '1') ? 1 : 0;
+    }
+    return T.on;
+}
+
+static void timing_report(void) {
+    if (T.on != 1 || T.calls == 0) return;
+    fprintf(stderr, "[redukt-gpu-cuda] timing: %llu calls, %llu rows; kernels %.4f ms + d2h copy %.4f ms "
+            "per row (%.3f + %.3f ms per call)\n", T.calls, T.rows, T.compute_ms / (double)T.rows,
+            T.d2h_ms / (double)T.rows, T.compute_ms / (double)T.calls, T.d2h_ms / (double)T.calls);
+    T.calls = 0;
+    T.rows = 0;
+    T.compute_ms = 0.0;
+    T.d2h_ms = 0.0;
+}
+
 /* Validates arguments, uploads slots/tokens, runs all layers + head, copies logits to `out`.
  * All kernels are enqueued on G.stream, so they execute in enqueue order ([PG-STREAM]
  * #cuda-stream-ordering); one cudaStreamSynchronize at the end makes `out` valid on return. */
 static int pool_forward(StatePool* p, uint32_t n, const uint32_t* slots, const uint32_t* tokens,
                         float* out) {
     const RbinHeader* c = &G.cfg;
+    const int timed = timing_on();
+    const double t0 = timed ? now_ms() : 0.0;
+    double t1 = 0.0;
     memset(p->h_seen, 0, p->cap);
     for (uint32_t b = 0; b < n; b++) {
         if (slots[b] >= p->cap || p->h_seen[slots[b]] || tokens[b] >= c->vocab_size)
@@ -628,9 +667,19 @@ static int pool_forward(StatePool* p, uint32_t n, const uint32_t* slots, const u
     /* `out` is caller-owned pageable memory: cudaMemcpyAsync then reverts to synchronous
      * behaviour ([PG-STREAM] #launching-memory-transfers-in-cuda-streams), which is fine here;
      * the explicit stream synchronize guarantees completion before returning. */
+    if (timed) {
+        CUDA_TRY(cudaStreamSynchronize(G.stream), BACKEND_FORWARD_FAILED);
+        t1 = now_ms();
+    }
     CUDA_TRY(cudaMemcpyAsync(out, p->logits, (size_t)n * vs * sizeof(float), cudaMemcpyDeviceToHost,
                              G.stream), BACKEND_FORWARD_FAILED);
     CUDA_TRY(cudaStreamSynchronize(G.stream), BACKEND_FORWARD_FAILED);
+    if (timed) {
+        T.calls += 1;
+        T.rows += n;
+        T.compute_ms += t1 - t0;
+        T.d2h_ms += now_ms() - t1;
+    }
     return BACKEND_OK;
 }
 
@@ -722,6 +771,7 @@ void redukt_backend_reset_state(void) {
 }
 
 void redukt_backend_free(void) {
+    timing_report();
     free_model();
     fprintf(stderr, "[redukt-gpu-cuda] freed\n");
 }
@@ -734,6 +784,7 @@ int32_t redukt_backend_batch_init(uint32_t max_streams) {
     if (!G.ready) return BACKEND_INIT_FAILED;
     if (max_streams > MAX_STREAMS) return BACKEND_INVALID_ARGUMENT;
     CUDA_TRY(cudaStreamSynchronize(G.stream), BACKEND_INIT_FAILED);
+    timing_report();
     pool_free(&G.batch);
     if (max_streams == 0) return BACKEND_OK;
     if (pool_alloc(&G.batch, max_streams) != 0) {

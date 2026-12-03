@@ -294,9 +294,273 @@ impl<'a> RangeDecoder<'a> {
     }
 }
 
+/// Lower bound of the normalized 64-bit range.
+const WIDE_TOP: u64 = 1 << 56;
+
+/// Range encoder with a 64-bit range (R-124). Evaluation only: no archive format uses it yet.
+///
+/// Same carry-propagation scheme as `RangeEncoder`, with the range kept in [2^56, 2^64).
+/// Against a CDF total of 2^24 the quotient `range / total` is at least 2^32, so the
+/// truncation of the division wastes less than 2^-32 of the range per symbol (the 32-bit
+/// coder keeps the quotient in 1..=255 and wastes up to half of it). `finish` writes the
+/// shortest tail that still identifies the final interval; the decoder pads with zeros.
+pub struct WideRangeEncoder {
+    /// Bits 0..64 are the current window, bit 64 is a pending carry.
+    low: u128,
+    range: u64,
+    cache: u8,
+    ff_count: u64,
+    first: bool,
+    output: Vec<u8>,
+}
+
+impl WideRangeEncoder {
+    pub fn new() -> Self {
+        Self { low: 0, range: u64::MAX, cache: 0, ff_count: 0, first: true, output: Vec::new() }
+    }
+
+    /// Output the top byte of the window, resolving a pending carry.
+    fn shift_low(&mut self) {
+        let carry = (self.low >> 64) as u8;
+        let top = (self.low >> 56) as u8;
+        if top != 0xFF || carry != 0 {
+            if !self.first {
+                self.output.push(self.cache.wrapping_add(carry));
+            }
+            self.first = false;
+            for _ in 0..self.ff_count {
+                self.output.push(0xFF_u8.wrapping_add(carry));
+            }
+            self.ff_count = 0;
+            self.cache = top;
+        } else {
+            self.ff_count += 1;
+        }
+        self.low = (self.low & (WIDE_TOP as u128 - 1)) << 8;
+    }
+
+    /// Encode symbol with CDF range [cdf_low, cdf_high) out of total.
+    pub fn encode(&mut self, cdf_low: u32, cdf_high: u32, total: u32) {
+        let r = self.range / total as u64;
+        self.low += cdf_low as u128 * r as u128;
+        self.range = if cdf_high < total {
+            r * (cdf_high - cdf_low) as u64
+        } else {
+            self.range - r * cdf_low as u64
+        };
+        while self.range < WIDE_TOP {
+            self.shift_low();
+            self.range <<= 8;
+        }
+    }
+
+    /// Encode a symbol using a Cdf table.
+    #[cfg(test)]
+    pub fn encode_symbol(&mut self, symbol: usize, cdf: &Cdf) {
+        let (lo, hi) = cdf.range(symbol);
+        self.encode(lo, hi, cdf.total);
+    }
+
+    /// Finish encoding. Returns compressed bytes.
+    pub fn finish(mut self) -> Vec<u8> {
+        // Shortest tail: the value inside [low, low + range) with the most trailing zero
+        // bytes. `kept` = how many bytes of the window are written.
+        let mut kept = 0u32;
+        let value = loop {
+            let mask: u128 = if kept >= 8 { 0 } else { (1u128 << (64 - 8 * kept)) - 1 };
+            let v = (self.low + mask) & !mask;
+            if kept >= 8 || v - self.low < self.range as u128 {
+                break v;
+            }
+            kept += 1;
+        };
+        self.low = value;
+        for _ in 0..kept {
+            self.shift_low();
+        }
+        // With `kept == 0` the value can be the bare carry, still pending here.
+        let carry = (self.low >> 64) as u8;
+        if !self.first {
+            self.output.push(self.cache.wrapping_add(carry));
+            for _ in 0..self.ff_count {
+                self.output.push(0xFF_u8.wrapping_add(carry));
+            }
+        }
+        self.output
+    }
+}
+
+/// Decoder for `WideRangeEncoder`. `code` is kept relative to the low end of the interval.
+pub struct WideRangeDecoder<'a> {
+    range: u64,
+    code: u64,
+    input: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> WideRangeDecoder<'a> {
+    pub fn new(input: &'a [u8]) -> Self {
+        let mut dec = Self { range: u64::MAX, code: 0, input, pos: 0 };
+        for _ in 0..8 {
+            dec.code = (dec.code << 8) | dec.next_byte() as u64;
+        }
+        dec
+    }
+
+    fn next_byte(&mut self) -> u8 {
+        let b = self.input.get(self.pos).copied().unwrap_or(0);
+        self.pos += 1;
+        b
+    }
+
+    /// Cumulative frequency the stream points at, in [0, total).
+    pub fn target(&self, total: u32) -> u32 {
+        let r = self.range / total as u64;
+        (self.code / r).min(total as u64 - 1) as u32
+    }
+
+    /// Consume the symbol whose CDF range [cdf_low, cdf_high) contains `target`.
+    pub fn advance(&mut self, cdf_low: u32, cdf_high: u32, total: u32) {
+        let r = self.range / total as u64;
+        self.code = self.code.wrapping_sub(r * cdf_low as u64);
+        self.range = if cdf_high < total {
+            r * (cdf_high - cdf_low) as u64
+        } else {
+            self.range - r * cdf_low as u64
+        };
+        while self.range < WIDE_TOP {
+            self.code = (self.code << 8) | self.next_byte() as u64;
+            self.range <<= 8;
+        }
+    }
+
+    /// Decode one symbol using a Cdf table.
+    #[cfg(test)]
+    pub fn decode_symbol(&mut self, cdf: &Cdf) -> usize {
+        let (sym, lo, hi) = cdf.lookup(self.target(cdf.total));
+        self.advance(lo, hi, cdf.total);
+        sym
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deterministic pseudo-random stream for the wide coder tests.
+    fn lcg(state: &mut u64) -> u64 {
+        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *state >> 33
+    }
+
+    fn skewed_cdf(n: usize, hot: usize, p_hot: f32) -> Cdf {
+        let mut probs = vec![(1.0 - p_hot) / (n as f32 - 1.0); n];
+        probs[hot] = p_hot;
+        Cdf::from_probs(&probs)
+    }
+
+    #[test]
+    fn wide_roundtrip_varying_distributions() {
+        let mut seed = 7u64;
+        let uniform = Cdf::uniform(50_280); // total below 2^24, as the first token of a stream
+        let mut cdfs = Vec::new();
+        let mut symbols = Vec::new();
+        for i in 0..4000usize {
+            let n = 2 + (lcg(&mut seed) as usize % 600);
+            let hot = lcg(&mut seed) as usize % n;
+            let p = [0.5f32, 0.9, 0.999, 0.999_99][i % 4];
+            cdfs.push(skewed_cdf(n, hot, p));
+            // Mostly the likely symbol, sometimes any other one (first and last included).
+            symbols.push(match lcg(&mut seed) % 10 {
+                0 => 0,
+                1 => n - 1,
+                2 => lcg(&mut seed) as usize % n,
+                _ => hot,
+            });
+        }
+        let mut enc = WideRangeEncoder::new();
+        enc.encode_symbol(12_345, &uniform);
+        for (s, c) in symbols.iter().zip(cdfs.iter()) {
+            enc.encode_symbol(*s, c);
+        }
+        let bytes = enc.finish();
+        let mut dec = WideRangeDecoder::new(&bytes);
+        assert_eq!(dec.decode_symbol(&uniform), 12_345);
+        for (i, (s, c)) in symbols.iter().zip(cdfs.iter()).enumerate() {
+            assert_eq!(dec.decode_symbol(c), *s, "mismatch at position {}", i);
+        }
+    }
+
+    #[test]
+    fn wide_roundtrip_runs_of_ff_and_carry() {
+        // Last-symbol-heavy streams push the low end up: long 0xFF runs and carries.
+        let n = 256;
+        let cdf = skewed_cdf(n, n - 1, 0.999_9);
+        let mut seed = 99u64;
+        let symbols: Vec<usize> = (0..20_000)
+            .map(|_| if lcg(&mut seed) % 50 == 0 { lcg(&mut seed) as usize % n } else { n - 1 })
+            .collect();
+        let mut enc = WideRangeEncoder::new();
+        for &s in &symbols {
+            enc.encode_symbol(s, &cdf);
+        }
+        let bytes = enc.finish();
+        let mut dec = WideRangeDecoder::new(&bytes);
+        for (i, &s) in symbols.iter().enumerate() {
+            assert_eq!(dec.decode_symbol(&cdf), s, "mismatch at position {}", i);
+        }
+    }
+
+    #[test]
+    fn wide_tail_is_short() {
+        assert!(WideRangeEncoder::new().finish().is_empty());
+        let cdf = Cdf::uniform(256);
+        for len in 1..40usize {
+            let symbols: Vec<usize> = (0..len).map(|i| (i * 37 + 11) % 256).collect();
+            let mut enc = WideRangeEncoder::new();
+            for &s in &symbols {
+                enc.encode_symbol(s, &cdf);
+            }
+            let bytes = enc.finish();
+            // `len` bytes of information: at most one byte of overhead.
+            assert!(bytes.len() <= len + 1, "{} symbols coded in {} bytes", len, bytes.len());
+            let mut dec = WideRangeDecoder::new(&bytes);
+            for &s in &symbols {
+                assert_eq!(dec.decode_symbol(&cdf), s);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_coder_reaches_the_ideal_length_on_cheap_symbols() {
+        // 50,000 symbols of probability ~0.999: the regime where the 32-bit coder loses most.
+        let cdf = skewed_cdf(1000, 3, 0.999);
+        let (lo, hi) = cdf.range(3);
+        let count = 50_000usize;
+        let ideal_bits = count as f64 * -((hi - lo) as f64 / cdf.total as f64).log2();
+        let mut wide = WideRangeEncoder::new();
+        let mut legacy = RangeEncoder::new();
+        for _ in 0..count {
+            wide.encode_symbol(3, &cdf);
+            legacy.encode_symbol(3, &cdf);
+        }
+        let wide_bits = wide.finish().len() as f64 * 8.0;
+        let legacy_bits = legacy.finish().len() as f64 * 8.0;
+        assert!(wide_bits <= ideal_bits + 16.0, "wide {} bits vs ideal {:.1}", wide_bits, ideal_bits);
+        assert!(legacy_bits > wide_bits * 1.5, "legacy {} bits vs wide {}", legacy_bits, wide_bits);
+    }
+
+    #[test]
+    fn wide_decoder_survives_garbage() {
+        let cdf = skewed_cdf(300, 5, 0.9);
+        let garbage: Vec<u8> = (0..64u32).map(|i| (i * 151 + 17) as u8).collect();
+        for input in [&garbage[..], &[0xFF; 32][..], &[][..]] {
+            let mut dec = WideRangeDecoder::new(input);
+            for _ in 0..500 {
+                assert!(dec.decode_symbol(&cdf) < 300);
+            }
+        }
+    }
 
     #[test]
     fn roundtrip_uniform() {
