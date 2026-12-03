@@ -219,11 +219,32 @@ Header size: **14 bytes** minimum (16 for a default Mamba archive: +1 RESET_LOG2
 | 0–3  | QUANT             | `0` = F32, `1` = Q8 (recipe below), `2` = Q6 (reserved, rejected), `3`–`15` reserved (rejected) |
 | 4–5  | NUMERIC_CONTRACT  | `0` = legacy libm, `1` = fmath-v1 (default since R-104 F1), `2` = fma-v1 (R-107, Mamba family only, opt-in), `3` reserved (rejected) |
 | 6    | RESET_PERIOD      | `1` = a RESET_LOG2 byte follows PROFILE (R-108). Pre-R-108 decoders reject it as a reserved bit, never with a CRC mismatch |
-| 7    | —                 | Reserved, must be 0 (decoder rejects) |
+| 7    | WIDE_CODER        | `1` = STREAM is coded with the 64-bit range coder and a CDF total of 2^28 (R-124, written by every encoder since 2026-12-03); `0` = 32-bit range coder, CDF total 2^24 (every archive before R-124). Pre-R-124 decoders reject `1` as a reserved bit, never with a CRC mismatch |
 
-Values written by the current encoder: Mamba family `0x50` (F32) and `0x51` (Q8) by default (bit 6 set, RESET_LOG2 = 12),
-`0x60` / `0x61` with `compress --numeric fma`; `0x10` / `0x11` with `--reset-every 0`; plugin `0x50` by default
-(QUANT = F32, contract 1, RESET_LOG2 = 12) and `0x10` with `--reset-every 0`; RWKV `0x10`.
+Values written by the current encoder (bit 7 always set): Mamba family `0xD0` (F32) and `0xD1` (Q8) by default
+(bit 6 set, RESET_LOG2 = 12), `0xE0` / `0xE1` with `compress --numeric fma`; `0x90` / `0x91` with `--reset-every 0`;
+plugin `0xD0` by default (QUANT = F32, contract 1, RESET_LOG2 = 12) and `0x90` with `--reset-every 0`; RWKV `0x90`.
+`compress --coder 32` (single file only) clears bit 7 and writes the pre-R-124 archive byte for byte: `0x50` / `0x51`,
+`0x60` / `0x61`, `0x10` / `0x11`.
+
+### WIDE_CODER (R-124)
+
+The 32-bit coder keeps its range in [2^24, 2^32) against a CDF total of 2^24, so the integer quotient
+`range / total` is between 1 and 255 and its truncation wastes 0.07-0.13 bits per token whatever the token costs
+(measured 2026-12-03: +3.3..+3.6 % of the archive on prose, +15..+20 % on logs and invoices, where a token costs
+about half a bit). With bit 7 set:
+
+- the range is kept in [2^56, 2^64) (see STREAM), so the truncation is below 2^-28 of the range per token;
+- the CDF total is 2^28 instead of 2^24: every token still gets a minimum frequency of 1, which now reserves
+  50,280 / 2^28 = 0.019 % of the probability mass per step instead of 0.3 %. A token the model gives less than
+  2^-28 costs up to 28 bits instead of 24. The total was chosen by measurement (totals 2^24 to 2^30 on five
+  files, 2026-12-03): a larger total helps cheap tokens (logs, XML: 2^24 costs +0.7..+0.9 %) and penalizes badly
+  mispredicted ones (prose: 2^30 costs +0.05..+0.10 %); 2^28 is within 0.06 % of the best total on every file;
+- the stream ends with the fewest bytes that identify the final interval (the 32-bit coder always flushes 5);
+  the decoder reads zeros past the end of STREAM.
+
+Probabilities, numeric contract, context mixing and everything else are unchanged: only the last step (CDF total
+and coder) differs. Measured on real archives: `docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`.
 
 ### RESET_LOG2 (R-108)
 
@@ -375,8 +396,9 @@ apache log +1.1% BPB; weight traffic 516.5 → 153.6 MB/token.
 ### Decoder rules (v5)
 
 1. `validate_magic` accepts `RDKT` v5 and legacy `AZTH` v2–v5 (v5 minimum 14 bytes).
-2. PROFILE is validated (reserved bits, reserved/unknown quant codes, unknown
-   numeric contracts) while parsing.
+2. PROFILE is validated (reserved/unknown quant codes, unknown numeric contracts;
+   since R-124 no PROFILE bit is reserved) while parsing. Bit 7 selects the coder
+   and the CDF total of STREAM; the decoder never guesses it.
 3. The header profile is authoritative. `decompress --quant` is optional; if
    given and different from the header (e.g. `--quant f32` on a Q8 archive) the
    decoder stops with `weight profile mismatch ...` **before** loading the model
@@ -397,7 +419,7 @@ means byte count implies token count).
 | v2      | `\x02`      | 28          | Added BIAS_LR, NGRAM_SCALE, MIX_ETA to header |
 | v3      | `\x03`      | 28          | Added CRC-32 trailer, hyperparameter validation |
 | v4      | `\x04`      | 13–34       | Removed TOKEN_COUNT, FLAGS (HP, emb-surgery, E8E9, shuffle, delta, skip, backbone, CM) |
-| v5      | `\x05`      | 14–36       | v4 + PROFILE byte after FLAGS (Mamba weight profile, R-099; numeric contract, R-104; contract 2 fma-v1, R-107; RESET_LOG2 byte when PROFILE bit 6, R-108) |
+| v5      | `\x05`      | 14–36       | v4 + PROFILE byte after FLAGS (Mamba weight profile, R-099; numeric contract, R-104; contract 2 fma-v1, R-107; RESET_LOG2 byte when PROFILE bit 6, R-108; 64-bit range coder when PROFILE bit 7, R-124) |
 
 The decoder accepts v2, v3, v4 and v5 files (v2–v4 only with the legacy `AZTH` magic; v5 with either):
 - **v2**: no CRC check (backward compatible)
@@ -408,7 +430,8 @@ The decoder accepts v2, v3, v4 and v5 files (v2–v4 only with the legacy `AZTH`
 The encoder writes **v5** for every archive since R-104 F1 (PROFILE `0x10` for
 F32, `0x11` for Q8; `0x20` / `0x21` with `--numeric fma`, R-107; since R-108 the Mamba
 family and the plugin set bit 6 and append RESET_LOG2, i.e. `0x50` / `0x51` by default and
-`0x60` / `0x61` with `--numeric fma`). Before that,
+`0x60` / `0x61` with `--numeric fma`; since R-124 every archive also sets bit 7, i.e. `0xD0` / `0xD1`
+by default, `0xE0` / `0xE1` with `--numeric fma`, `0x90` for RWKV). Before that,
 F32 archives were written as v4. A timing-based
 auto-selection of the weight profile is never used: it would make the bitstream
 machine-dependent. (RWKV's own `--quant auto` was timing-based until 2026-11-12; it is
@@ -455,9 +478,21 @@ NaN or Infinity values cause immediate rejection.
 
 ### STREAM
 
-Schindler-style carry-propagation range coder output.
-- 24-bit CDF precision (TOP = 2^24 = 16,777,216)
-- u64 low register (encoder), u32 code register (decoder)
+Schindler-style carry-propagation range coder output. Two coders exist; PROFILE bit 7 says which
+one wrote the stream (v2-v4 and v5 without bit 7: the 32-bit one).
+
+| | 32-bit coder (PROFILE bit 7 = 0) | 64-bit coder (PROFILE bit 7 = 1, R-124) |
+|---|---|---|
+| Range | u32, normalized to [2^24, 2^32) | u64, normalized to [2^56, 2^64) |
+| Initial range | 2^32 - 1 | 2^64 - 1 |
+| CDF total | 2^24 = 16,777,216 | 2^28 = 268,435,456 |
+| Encoder low register | u64 (carry in bit 32) | u128 (carry in bit 64) |
+| Decoder | u32 code, primed with 4 bytes | u64 code relative to the interval low, primed with 8 bytes |
+| Step | `r = range / total; low += r * cdf_low; range = r * (cdf_high - cdf_low)`, or `range - r * cdf_low` for the last symbol | same |
+| Renormalization | while range < 2^24: emit a byte, range <<= 8 | while range < 2^56: emit a byte, range <<= 8 |
+| End of stream | 5 flush bytes | the shortest byte string that lies inside the final interval (0 to 8 bytes after the last emitted one); the decoder pads with zeros |
+
+Common to both:
 - Each symbol encoded with CDF derived from model predictions
 - First token encoded with uniform CDF (1/vocab_size per symbol)
 - Subsequent tokens: ensemble logits -> softmax -> CDF
@@ -588,8 +623,8 @@ This is inherent to ALL neural compression schemes (cmix, NNCP, etc.).
 - TOTAL_BYTES capped at u32 prevents memory exhaustion
 - Hyperparameter validation rejects NaN/Inf (prevents numeric corruption)
 - FLAGS validation rejects unknown bits (forward compatibility)
-- PROFILE validation rejects reserved bits, unknown/reserved quant codes and
-  unknown numeric contracts (v5)
+- PROFILE validation rejects unknown/reserved quant codes and unknown numeric
+  contracts (v5); the coder of STREAM is declared (PROFILE bit 7), never inferred
 - RAM monitor aborts if available memory is insufficient for model
 
 ## MIME Type (Proposed)

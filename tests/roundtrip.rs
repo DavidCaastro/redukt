@@ -254,25 +254,34 @@ fn decompress_rejects_corrupted_crc() {
 // R-013: Cross-platform determinism tests
 // ---------------------------------------------------------------------------
 
-const GOLDEN_RDKT_SHA256: &str = "be14e088b992407280fdde8435801f50fc29595590922da961c775fc124d5cf2";
+const GOLDEN_RDKT_SHA256: &str = "0b1cc3ddc40a6bd6c8e0982171fb233c07cb95e3660f5b224333a87eac2f7cd1";
+/// The archive of the same input with the pre-R-124 coder (`compress --coder 32`).
+const GOLDEN_CODER32_SHA256: &str = "be14e088b992407280fdde8435801f50fc29595590922da961c775fc124d5cf2";
 const GOLDEN_LEGACY_SHA256: &str = "b8719bf8d1ac6a7ed3426981ccb859f53f195023af7d869000fbb294bdb8fc0d";
 
 fn fixture(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("test-fixtures").join(name)
 }
 
-/// The tracked golden archives are the ones the tests pin (no weights needed). `golden.azth` is the
-/// same archive under the legacy magic; see `data/test-fixtures/README.md`.
+/// The tracked golden archives are the ones the tests pin (no weights needed). `golden.rdkt` is what
+/// the encoder writes (R-124: 64-bit coder, PROFILE bit 7); `golden-coder32.rdkt` is the pre-R-124
+/// archive and `golden.azth` the same under the legacy magic; see `data/test-fixtures/README.md`.
 #[test]
 fn golden_fixtures_are_pinned() {
     let rdkt = std::fs::read(fixture("golden.rdkt")).unwrap();
+    let coder32 = std::fs::read(fixture("golden-coder32.rdkt")).unwrap();
     let legacy = std::fs::read(fixture("golden.azth")).unwrap();
     assert_eq!(std::fs::read(fixture("golden-input.bin")).unwrap().len(), 39);
     assert_eq!(sha256_hex(&rdkt), GOLDEN_RDKT_SHA256, "golden.rdkt changed");
+    assert_eq!(sha256_hex(&coder32), GOLDEN_CODER32_SHA256, "golden-coder32.rdkt changed");
     assert_eq!(sha256_hex(&legacy), GOLDEN_LEGACY_SHA256, "golden.azth changed");
     assert_eq!(&rdkt[..8], b"RDKT\x05\x00\x00\x00");
     assert_eq!(&legacy[..8], b"AZTH\x05\x00\x00\x00");
-    assert_eq!(rdkt[4..], legacy[4..], "the fixtures must differ only in the magic");
+    assert_eq!(coder32[4..], legacy[4..], "the pre-R-124 fixtures must differ only in the magic");
+    // Same header except PROFILE bit 7 (the coder), then a different stream and the same CRC.
+    assert_eq!((rdkt[13], coder32[13]), (0xD0, 0x50), "PROFILE");
+    assert_eq!((&rdkt[..13], rdkt[14]), (&coder32[..13], coder32[14]));
+    assert_eq!(rdkt[rdkt.len() - 4..], coder32[coder32.len() - 4..], "CRC-32");
     assert_eq!(u32::from_le_bytes([rdkt[8], rdkt[9], rdkt[10], rdkt[11]]), 39, "TOTAL_BYTES");
     for (quant, expected) in LINUX_REFERENCE_SHA256 {
         let a = std::fs::read(fixture(&format!("linux-x86_64/enwik8.10k.{}.azth", quant))).unwrap();
@@ -287,8 +296,9 @@ const LINUX_REFERENCE_SHA256: [(&str, &str); 2] = [
     ("f32", "fb07e20d4fff04b0a19559a35e3c29d1bd623cc09604f775aa41aa962fa3484f"),
 ];
 
-/// Cross-OS identity (R-104): compressing the same bytes here gives the Linux archive from byte 4 on
-/// (the magic was renamed after those archives were written), and the Linux archive decodes here.
+/// Cross-OS identity (R-104): compressing the same bytes here with the coder of those archives
+/// (`--coder 32`, they predate R-124) gives the Linux archive from byte 4 on (the magic was renamed
+/// after they were written), and the Linux archive decodes here.
 #[test]
 #[ignore] // requires weights
 fn linux_reference_archives_match() {
@@ -303,7 +313,7 @@ fn linux_reference_archives_match() {
         let out = tmp.join(format!("{}.rdkt", quant));
         let status = Command::new(&bin)
             .args(["compress", "--input", input.to_str().unwrap(),
-                   "--output", out.to_str().unwrap(), "--quant", quant])
+                   "--output", out.to_str().unwrap(), "--quant", quant, "--coder", "32"])
             .status()
             .expect("failed to run compress");
         assert!(status.success(), "{}: compress failed", quant);
@@ -351,16 +361,17 @@ fn golden_reference_determinism() {
 
     // Verify compressed output matches golden reference
     let azth_bytes = std::fs::read(&compressed).unwrap();
-    // R-108: +1 header byte (RESET_LOG2 = 12 after PROFILE 0x50); the coded stream is unchanged
-    // for inputs shorter than 4096 tokens.
-    assert_eq!(azth_bytes.len(), 33,
-        "golden: expected 33 bytes, got {}", azth_bytes.len());
+    // R-124: 29 B (15 B header with PROFILE 0xD0 + RESET_LOG2, 10 B stream, 4 B CRC); with the
+    // 32-bit coder it was 33 B.
+    assert_eq!(azth_bytes.len(), 29,
+        "golden: expected 29 bytes, got {}", azth_bytes.len());
 
     let hash = sha256_hex(&azth_bytes);
     // Golden SHA-256 for Windows x86_64 AVX2, RDKT v5 F32 with R-108 RESET_LOG2 (re-measured
     // 2026-11-10; before R-108: 32 B, 5e6b876a...; the v3 Q8 golden of 2026-10-29 was 35 B).
     // 2026-11-16: magic renamed AZTH -> RDKT; bytes 4.. unchanged (with the old magic the hash is
-    // b8719bf8..., verified).
+    // b8719bf8..., verified). 2026-12-03, R-124: 64-bit coder, 0b1cc3dd... (the 33 B archive
+    // be14e088... is still produced by `--coder 32`, checked below).
     // F32 is the golden profile; update if the pipeline changes.
     let expected = GOLDEN_RDKT_SHA256;
     assert_eq!(hash, expected,
@@ -376,7 +387,16 @@ fn golden_reference_determinism() {
     // The tracked fixtures: same bytes as a fresh compress, and both magics decode to the input.
     assert_eq!(azth_bytes, std::fs::read(fixture("golden.rdkt")).unwrap(), "fresh archive != tracked fixture");
     assert_eq!(original, std::fs::read(fixture("golden-input.bin")).unwrap());
-    for name in ["golden.rdkt", "golden.azth"] {
+    let old = tmp.join("golden-coder32.rdkt");
+    let status = Command::new(&bin)
+        .args(["compress", "--input", input.to_str().unwrap(),
+               "--output", old.to_str().unwrap(), "--quant", "f32", "--coder", "32"])
+        .status()
+        .expect("failed to run compress");
+    assert!(status.success(), "golden --coder 32 compress failed");
+    assert_eq!(std::fs::read(&old).unwrap(), std::fs::read(fixture("golden-coder32.rdkt")).unwrap(),
+        "fresh --coder 32 archive != tracked pre-R-124 fixture");
+    for name in ["golden.rdkt", "golden-coder32.rdkt", "golden.azth"] {
         let out = tmp.join(format!("{}.out", name));
         assert!(decompress(&bin, &fixture(name), &out), "{}: fixture does not decode", name);
         assert_eq!(std::fs::read(&out).unwrap(), original, "{}: fixture decodes to other bytes", name);
@@ -583,14 +603,16 @@ fn has_mamba_weights() -> bool {
 
 // RDKT v5 PROFILE byte (offset 13), from docs/api/FORMAT-SPEC.md, "PROFILE byte": bits 0-3 QUANT
 // (0 = F32, 1 = Q8), bits 4-5 NUMERIC_CONTRACT (1 = fmath-v1, 2 = fma-v1), bit 6 RESET_PERIOD (a
-// RESET_LOG2 byte follows at offset 14). Since R-108 the Mamba family writes RESET_PERIOD by
-// default with RESET_LOG2 = 12 (a state reset every 4096 forwards), so a default Mamba archive
-// carries 0x50 (F32) / 0x51 (Q8), and 0x60 / 0x61 with `--numeric fma`.
+// RESET_LOG2 byte follows at offset 14), bit 7 WIDE_CODER (R-124, always written). Since R-108 the
+// Mamba family writes RESET_PERIOD by default with RESET_LOG2 = 12 (a state reset every 4096
+// forwards), so a default Mamba archive carries 0xD0 (F32) / 0xD1 (Q8), and 0xE0 / 0xE1 with
+// `--numeric fma`.
 const PROFILE_QUANT_F32: u8 = 0;
 const PROFILE_QUANT_Q8: u8 = 1;
 const PROFILE_CONTRACT_FMATH_V1: u8 = 1 << 4;
 const PROFILE_CONTRACT_FMA_V1: u8 = 2 << 4;
 const PROFILE_RESET_PERIOD: u8 = 1 << 6;
+const PROFILE_WIDE_CODER: u8 = 1 << 7;
 const MAMBA_DEFAULT_RESET_LOG2: u8 = 12;
 
 fn run_redukt(bin: &Path, args: &[&str], threads: &str) -> std::process::Output {
@@ -626,7 +648,7 @@ fn mamba_q8_profile_roundtrip_and_mismatch() {
     }
     let azth = std::fs::read(&az_n).unwrap();
     assert_eq!(&azth[..8], b"RDKT\x05\x00\x00\x00", "Q8 archive must be RDKT v5");
-    assert_eq!(azth[13], PROFILE_QUANT_Q8 | PROFILE_CONTRACT_FMATH_V1 | PROFILE_RESET_PERIOD,
+    assert_eq!(azth[13], PROFILE_QUANT_Q8 | PROFILE_CONTRACT_FMATH_V1 | PROFILE_RESET_PERIOD | PROFILE_WIDE_CODER,
         "PROFILE byte must carry quant 1 (Q8), numeric contract 1 (fmath-v1) and RESET_PERIOD (R-108)");
     assert_eq!(azth[14], MAMBA_DEFAULT_RESET_LOG2, "RESET_LOG2 must follow PROFILE (default: 2^12 forwards)");
     assert_eq!(azth, std::fs::read(&az_1).unwrap(), "Q8 bytes differ between 1 and 4 threads");
@@ -752,10 +774,11 @@ fn fma_contract_roundtrip_real_weights() {
     let s = |p: &Path| p.to_str().unwrap().to_string();
 
     for (quant, quant_code) in [("q8", PROFILE_QUANT_Q8), ("f32", PROFILE_QUANT_F32)] {
-        // Default Mamba archives carry RESET_PERIOD since R-108: 0x61 / 0x60 with contract 2,
-        // 0x51 / 0x50 with the default contract 1.
-        let profile = quant_code | PROFILE_CONTRACT_FMA_V1 | PROFILE_RESET_PERIOD;
-        let default_profile = quant_code | PROFILE_CONTRACT_FMATH_V1 | PROFILE_RESET_PERIOD;
+        // Default Mamba archives carry RESET_PERIOD since R-108 and WIDE_CODER since R-124:
+        // 0xE1 / 0xE0 with contract 2, 0xD1 / 0xD0 with the default contract 1.
+        let common = quant_code | PROFILE_RESET_PERIOD | PROFILE_WIDE_CODER;
+        let profile = common | PROFILE_CONTRACT_FMA_V1;
+        let default_profile = common | PROFILE_CONTRACT_FMATH_V1;
         let az = tmp.join(format!("{}.rdkt", quant));
         let plain = tmp.join(format!("{}-plain.rdkt", quant));
         let o = run_redukt(&bin, &["compress", "--input", &s(&input), "--output", &s(&az),

@@ -21,8 +21,8 @@ condicionada a medida.
 
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
-| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PARCIAL (2026-12-03): parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, sin medir (`fase21-r117-part2-2026-12-03.md`) |
-| — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en evaluación: -3.2..-4.5 % de bytes en prosa, -12.5 % en facturae y -15.6 % en apache, a coste de cómputo cero | PROPUESTA (cambia el flujo codificado: decisión de formato) |
+| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PARCIAL (2026-12-03): parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, sin medir (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: `fase21-host-split` arrancó en Kaggle y `two-level-head` falló por memoria de GPU (versión 2 reenviada) |
+| — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28; pendiente puerta Windows == Linux y volver a medir las tablas de referencia |
 | 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | CONDICIONADA a R-117 |
 | 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | CONDICIONADA a R-117 |
 | 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
@@ -3286,7 +3286,9 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
   - **Criterio**: tabla bpb + $/GB por compresor y veredicto de viabilidad para texto
 
 - R-124: Codificador de rango ancho (hallazgo de R-117)
-  - **Estado**: PROPUESTA (2026-12-03) — cambia el flujo codificado, requiere decisión de formato
+  - **Estado**: HECHO (2026-12-03) — el dueño aprobó el cambio de formato el mismo día. Informe:
+    `docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`; datos:
+    `data/benchmark/results/range-coder-r124-2026-12-03/`
   - **Evidencia (MEDIDA)**: bits de archivo frente a longitud ideal del mismo pipeline: enwik8 100 KB +3.26 %,
     dickens 100 KB +3.57 %, facturae 39 KB +17.33 %, apache 50 KB +21.95 %; descontados los 19 B de cabecera y
     CRC quedan 0.07-0.12 bits por token (`coder-overhead.csv`)
@@ -3307,12 +3309,33 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     los 50,280 tokens conserva frecuencia mínima 1 de 2^24). El criterio de abajo se cumple en prosa y NO en esos
     dos ficheros (+0.75 % y +0.97 %); hay que subir el total de la CDF (hipótesis, sin medir) o reformular el
     criterio contra el límite de la CDF
-  - **Criterio**: sobrecoste del archivo sobre la longitud ideal <= 0.5 % + cabecera en los cuatro ficheros;
-    roundtrip + CRC; batch == single; Windows == Linux; los archivos antiguos siguen decodificando
+  - **Hecho (2026-12-03)**: bit 7 de PROFILE = WIDE_CODER (ya no queda ningún bit reservado en PROFILE);
+    `CoderKind` / `StreamEncoder` / `StreamDecoder` en `domain/coder.rs`; compresión individual, lotes en
+    lockstep (CPU y ruta del plugin) y `redukt api` escriben el codificador de 64 bits; todo decodificador toma
+    el codificador de la cabecera; `compress --coder 32` reproduce byte a byte los archivos anteriores;
+    `FORMAT-SPEC.md` enmendada; fixture `golden.rdkt` nuevo (29 B) y el anterior conservado como
+    `golden-coder32.rdkt`
+  - **Total de la CDF, decidido con medida**: barrido 2^24..2^30 sobre el mismo flujo de tokens. Un total mayor
+    quita el suelo de frecuencia mínima (2^24 cuesta +0.7..+0.9 % en logs y XML) y encarece los tokens muy mal
+    predichos (2^30 cuesta +0.05..+0.10 % en prosa). Elegido **2^28**: a menos de 0.06 % del mejor total en cada
+    fichero (peor caso y suma mínimos). Hipótesis del residuo: confirmada, con un coste en prosa no previsto
+  - **Archivos reales (MEDIDO, Q8, roundtrip 5/5, lote == individual)**: enwik8 10 KB 1,241 -> **1,184 B**
+    (-4.59 %, 0.9250 bpb), enwik8 100 KB 12,737 -> **12,334 B** (-3.16 %), dickens 100 KB 13,377 -> **12,924 B**
+    (-3.39 %), facturae 1,224 -> **1,063 B (-13.15 %)**, apache 50 KB 1,273 -> **1,065 B (-16.34 %)**; F32
+    enwik8 10 KB 1,235 -> 1,180 B. Flujo frente a la longitud ideal: -0.26 % a +0.11 %
+  - **Criterio**: sobrecoste del archivo sobre la longitud ideal <= 0.5 % + cabecera en los cuatro ficheros
+    (CUMPLIDO, peor caso apache +0.11 %); roundtrip + CRC (CUMPLIDO); batch == single (CUMPLIDO); los archivos
+    antiguos siguen decodificando (CUMPLIDO: golden y referencias de Linux); **Windows == Linux: SIN EJECUTAR**
+    para el codificador nuevo (sin toolchain de Linux en local; con `--coder 32` las referencias de Linux se
+    siguen reproduciendo)
+  - **Abierto**: puerta Windows == Linux y fixtures de Linux nuevos; un archivo escrito por la ruta del plugin
+    GPU; volver a medir las tablas de referencia (12 ficheros a 10 KB, ficheros de industria enteros, curva de
+    T4, 480 mensajes cortos), todas anteriores a R-124
+  - 326 unit + 3 lint + 6 integración; con pesos reales 20/20 de `roundtrip.rs` y 2/2 de `api_parity.rs`
 
-**Estado de la fase**: ABIERTA el 2026-12-03. R-117 PARCIAL (parte local medida el mismo día; las dos medidas de
-GPU están enviadas a Kaggle y sin ejecutar); R-124 propuesta, con la ganancia ya medida en evaluación; el resto
-sin empezar.
+**Estado de la fase**: ABIERTA el 2026-12-03. R-117 PARCIAL (parte local medida el mismo día; de las dos medidas
+de GPU, el reparto en T4 arrancó en Kaggle tras horas en cola y la cabeza de dos niveles falló por memoria y está
+reenviada); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux pendiente); el resto sin empezar.
 
 ---
 
@@ -3678,3 +3701,4 @@ sin empezar.
 | 2026-12-03 | Fase 21 abierta como plan (R-117 a R-123; `docs/internal/research/cost-wall-plan-2026-12-03.md`). Revisión del PDF de factorización de tokens: la única idea aplicable es factorizar la SALIDA (R-122). Diagnóstico nuevo: el host hace 15-20 pasadas de 50,280 entradas por token (dos softmax); ts_zip a 1 MB/s en RTX 4090 = $0.04-0.13/GB (terceros). Se reabre la vía 1 con otro orden; R-110 absorbida por R-119. Sin medidas nuevas: el veredicto de la Fase 20 sigue vigente |
 | 2026-12-03 | R-117 parte local (`docs/internal/research/fase21-baseline-2026-12-03.md`, `data/benchmark/results/cm-ablation-2026-12-03/`): host 1.57 ms por token-stream (hilo), los dos softmax 64-77 %; en CPU la fase A es solo el 6.6-9.9 % del reloj; el CM vale 0.6-1.5 % en prosa, 8 % en apache y 77 % en facturae (match 44 %); run / word / segment no aportan; top-K 1024-4096 cuesta <= 1.6 % con cola plana. Hallazgo: el codificador de rango pierde 0.07-0.12 bits por token (+3.3..+3.6 % en prosa, +17..+22 % en facturae y apache) -> R-124 propuesta. Añadidos: temporizadores de subfase en el lockstep y comando `cm-ablate`. 319 unit + 3 lint + 6 integración; sha256 idéntico con y sin temporizadores |
 | 2026-12-03 | R-117 parte 2 (`docs/internal/research/fase21-r117-part2-2026-12-03.md`, `data/benchmark/results/range-coder-wide-2026-12-03/`): codificador de rango de 64 bits construido en `domain/coder.rs` y MEDIDO dentro de `cm-ablate` (solo evaluación, ningún archivo lo usa): el flujo real queda a menos de 6 bits del límite de la CDF y el archivo proyectado baja -3.2..-3.4 % en prosa de 100 KB, -4.5 % en enwik8 10 KB, **-12.5 % en facturae y -15.6 % en apache** (lo derivado era -15..-20 %); el flujo de 32 bits de la sonda coincide con el archivo real en los cinco ficheros. Residuo en logs / XML: el suelo de la CDF (frecuencia mínima 1 de 2^24 para 50,280 tokens, +0.7..+0.9 %). R-124 sigue PROPUESTA (decisión de formato). Kernels `fase21-host-split` y `two-level-head` escritos y enviados a Kaggle; quedaron en la cola de GPU sin arrancar: reparto en T4 y cabeza de dos niveles SIN MEDIR. Temporizadores nuevos en la ruta del plugin (`REDUKT_GPU_TIMING=1`, sin compilar aún con CUDA). 324 unit + 3 lint + 6 integración |
+| 2026-12-03 | **R-124 HECHA: codificador de rango de 64 bits en el formato** (`docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`, `data/benchmark/results/range-coder-r124-2026-12-03/`). El dueño aprobó el cambio de formato. Bit 7 de PROFILE = WIDE_CODER (rango de 64 bits, total de CDF 2^28, cola mínima); lo escriben todos los codificadores y todo decodificador lo lee de la cabecera; los archivos anteriores siguen decodificando y `compress --coder 32` los reproduce byte a byte. Total de CDF elegido con un barrido medido 2^24..2^30 (2^24: +0.7..+0.9 % en logs y XML; 2^30: +0.05..+0.10 % en prosa; 2^28 a menos de 0.06 % del óptimo en cada fichero). Archivos reales: enwik8 10 KB 1,241 -> 1,184 B (-4.6 %), enwik8 100 KB -3.2 %, dickens 100 KB -3.4 %, facturae **-13.2 %**, apache 50 KB **-16.3 %**; flujo a +0.11 % como mucho de la longitud ideal. Sin verificar: Windows == Linux con el codificador nuevo, ruta del plugin GPU; todas las tablas de referencia son anteriores y quedan como cotas superiores. No cambia el veredicto de la Fase 20. Kaggle: `fase21-host-split` arrancó; `two-level-head` v1 se quedó sin memoria de GPU (16 ventanas de 4096 tokens por lote en el scan de referencia), v2 reenviada con 2. 326 unit + 3 lint + 6 integración; 20/20 y 2/2 con pesos reales |

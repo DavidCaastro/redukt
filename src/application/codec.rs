@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::domain::error::{AzError, AzResult, parse_arg, next_arg, validate_u32_size};
 use crate::domain::tensor::{softmax_into, entropy_from_logits};
 use crate::domain::cm_ensemble::CmEnsemble;
-use crate::domain::coder::{Cdf, RangeEncoder, RangeDecoder};
+use crate::domain::coder::{Cdf, CoderKind, StreamDecoder, StreamEncoder};
 use crate::domain::crc32;
 use crate::application::model_loader;
 use crate::application::telemetry::{JsonLogger, LogSnapshot, PhaseTimer};
@@ -31,11 +31,15 @@ pub const V5_HEADER_BASE: usize = 14; // v5: v4 base + 1 profile
 /// v5 PROFILE byte: bits 0-3 = weight quant code (0=F32, 1=Q8, 2=Q6 reserved),
 /// bits 4-5 = NUMERIC_CONTRACT (0=legacy libm, 1=fmath-v1, 2=fma-v1 (R-107, Mamba
 /// family only), 3 reserved; R-104), bit 6 = RESET_PERIOD field present (R-108: one
-/// RESET_LOG2 byte follows PROFILE), bit 7 reserved (must be 0).
+/// RESET_LOG2 byte follows PROFILE), bit 7 = WIDE_CODER (R-124: 64-bit range coder and a
+/// CDF total of 2^28; clear = the 32-bit coder with a CDF total of 2^24).
 pub const V5_PROFILE_QUANT_MASK: u8 = 0x0F;
 /// R-108: PROFILE bit 6 — a 1-byte RESET_LOG2 follows; the backbone state is zeroed every
 /// 2^RESET_LOG2 forwards. Pre-R-108 decoders reject it up front ("reserved bits set").
 pub const V5_PROFILE_RESET_FLAG: u8 = 0x40;
+/// R-124: PROFILE bit 7 — the stream is coded with `CoderKind::Range64`. Always set by the
+/// encoder; pre-R-124 decoders reject it up front as a reserved bit.
+pub const V5_PROFILE_WIDE_CODER: u8 = 0x80;
 /// Valid RESET_LOG2 range: 2^8 = 256 .. 2^20 = 1M forwards.
 pub const RESET_LOG2_MIN: u8 = 8;
 pub const RESET_LOG2_MAX: u8 = 20;
@@ -119,6 +123,7 @@ pub struct HeaderInfo {
     pub profile: WeightProfile,  // R-099: Mamba weight profile (v5 PROFILE; F32 for v2-v4)
     pub numeric_contract: NumericContract, // R-104: v5 PROFILE bits 4-5; legacy for v2-v4
     pub reset_log2: u8,          // R-108: backbone state reset every 2^n forwards (0 = never)
+    pub coder: CoderKind,        // R-124: v5 PROFILE bit 7; the 32-bit coder for everything older
     pub header_size: usize,
 }
 
@@ -215,15 +220,11 @@ pub fn uses_default_hp(bias_lr: f32, ngram_scale: f32, mix_eta: f32) -> bool {
         && mix_eta.to_bits() == DEFAULT_MIX_ETA.to_bits()
 }
 
-/// Decode the v5 PROFILE byte (R-099 quant, R-104 numeric contract).
-/// Rejects reserved bits, unknown quant codes and unknown numeric contracts,
+/// Decode the v5 PROFILE byte (R-099 quant, R-104 numeric contract). Bits 6 (RESET_PERIOD)
+/// and 7 (WIDE_CODER) are read by `parse_header`; since R-124 no bit is reserved.
+/// Rejects unknown quant codes and unknown numeric contracts,
 /// so an unsupported archive fails while parsing, before any model load.
 pub fn parse_profile_byte(b: u8) -> AzResult<(WeightProfile, NumericContract)> {
-    if b & !(V5_PROFILE_QUANT_MASK | V5_PROFILE_CONTRACT_MASK | V5_PROFILE_RESET_FLAG) != 0 {
-        return Err(AzError::Format(format!(
-            "RDKT v5 PROFILE has reserved bits set: 0x{:02X}", b
-        )));
-    }
     let contract_code = (b & V5_PROFILE_CONTRACT_MASK) >> V5_PROFILE_CONTRACT_SHIFT;
     let contract = NumericContract::from_header_code(contract_code).ok_or_else(|| {
         AzError::Format(format!(
@@ -270,6 +271,7 @@ pub fn parse_header(data: &[u8]) -> AzResult<HeaderInfo> {
                 profile: WeightProfile::F32,
                 numeric_contract: NumericContract::LegacyLibm,
                 reset_log2: 0,
+                coder: CoderKind::Range32,
                 header_size: HEADER_SIZE,
             })
         }
@@ -294,6 +296,11 @@ pub fn parse_header(data: &[u8]) -> AzResult<HeaderInfo> {
                 (p, c, V5_HEADER_BASE)
             } else {
                 (WeightProfile::F32, NumericContract::LegacyLibm, V4_HEADER_BASE)
+            };
+            let coder = if version == 5 && data[13] & V5_PROFILE_WIDE_CODER != 0 {
+                CoderKind::Range64
+            } else {
+                CoderKind::Range32
             };
             // R-108: RESET_LOG2 right after PROFILE when PROFILE bit 6 is set.
             let reset_log2 = if version == 5 && data[13] & V5_PROFILE_RESET_FLAG != 0 {
@@ -429,7 +436,7 @@ pub fn parse_header(data: &[u8]) -> AzResult<HeaderInfo> {
                 bias_lr, ngram_scale, mix_eta,
                 emb_surgery, e8e9, shuffle_stride, delta_stride,
                 skip_threshold, backbone, enhanced_cm, profile, numeric_contract,
-                reset_log2,
+                reset_log2, coder,
                 header_size: offset,
             })
         }
@@ -463,6 +470,16 @@ pub fn parse_numeric_flag(s: &str) -> AzResult<NumericContract> {
         "" | "auto" | "fmath" | "fmath-v1" | "1" => Ok(NumericContract::FmathV1),
         "fma" | "fma-v1" | "2" => Ok(NumericContract::FmaV1),
         _ => Err(AzError::Parse { context: "--numeric".into(), value: format!("{} (expected fmath|fma)", s) }),
+    }
+}
+
+/// `--coder` (R-124): "" / "auto" / "64" -> the 64-bit coder every archive gets by default;
+/// "32" -> the pre-R-124 coder (single-file compress only), to reproduce older archives.
+pub fn parse_coder_flag(s: &str) -> AzResult<CoderKind> {
+    match s.to_ascii_lowercase().as_str() {
+        "" | "auto" | "64" => Ok(CoderKind::Range64),
+        "32" => Ok(CoderKind::Range32),
+        _ => Err(AzError::Parse { context: "--coder".into(), value: format!("{} (expected 64|32)", s) }),
     }
 }
 
@@ -660,16 +677,25 @@ pub fn build_header(
     hdr
 }
 
-/// Turn a v4 header into v5 with PROFILE = `profile` | `contract` << 4 [| RESET flag],
-/// followed by RESET_LOG2 when `reset_log2 > 0` (R-108).
+/// Turn a v4 header into v5 with PROFILE = `profile` | `contract` << 4 [| RESET flag] |
+/// WIDE_CODER (R-124, always: the encoder writes `CoderKind::CURRENT`), followed by
+/// RESET_LOG2 when `reset_log2 > 0` (R-108).
 fn set_v5_profile(hdr: &mut Vec<u8>, profile: WeightProfile, contract: NumericContract, reset_log2: u8) {
     hdr[..8].copy_from_slice(MAGIC_V5);
-    let mut p = profile_byte(profile, contract);
+    let mut p = profile_byte(profile, contract) | V5_PROFILE_WIDE_CODER;
     if reset_log2 > 0 {
         p |= V5_PROFILE_RESET_FLAG;
         hdr.insert(V4_HEADER_BASE, reset_log2);
     }
     hdr.insert(V4_HEADER_BASE, p);
+}
+
+/// R-124: make a v5 header declare `coder` (the builders declare `CoderKind::CURRENT`).
+pub fn declare_coder(hdr: &mut [u8], coder: CoderKind) {
+    match coder {
+        CoderKind::Range64 => hdr[V4_HEADER_BASE] |= V5_PROFILE_WIDE_CODER,
+        CoderKind::Range32 => hdr[V4_HEADER_BASE] &= !V5_PROFILE_WIDE_CODER,
+    }
 }
 
 /// `build_header` with an explicit numeric contract (R-107), e.g. the one the
@@ -772,17 +798,24 @@ fn extract_stream_and_crc(data: &[u8], version: u8) -> (&[u8], Option<u32>) {
     }
 }
 
-/// Build CDF from logits for current prediction step, under the numeric
-/// contract this build writes (`NumericContract::CURRENT`, see `build_header`).
+/// Build CDF from logits for current prediction step, under the numeric contract and for
+/// the coder this build writes (`NumericContract::CURRENT`, `CoderKind::CURRENT`).
 pub fn cdf_from_logits(logits: &[f32]) -> Cdf {
-    cdf_from_logits_with(logits, NumericContract::CURRENT)
+    cdf_from_logits_with(logits, NumericContract::CURRENT, CoderKind::CURRENT)
 }
 
 /// Build CDF from logits under an explicit numeric contract (R-104).
 /// Uses f64 softmax to preserve tail precision for 65K vocab. The `exp` is the
 /// only transcendental here: fmath-v1 (portable) or, for legacy archives, std
-/// libm. A decoder must pass the contract taken from the archive header.
-pub fn cdf_from_logits_with(logits: &[f32], contract: NumericContract) -> Cdf {
+/// libm. A decoder must pass the contract and the coder taken from the archive header
+/// (the coder fixes the CDF total, R-124).
+pub fn cdf_from_logits_with(logits: &[f32], contract: NumericContract, coder: CoderKind) -> Cdf {
+    cdf_from_logits_total(logits, contract, coder.cdf_total())
+}
+
+/// `cdf_from_logits_with` for an explicit CDF total (the format only uses `CoderKind::cdf_total`;
+/// `cm-ablate` sweeps other totals).
+pub fn cdf_from_logits_total(logits: &[f32], contract: NumericContract, total: u32) -> Cdf {
     let n = logits.len();
     let max_l = logits.iter().copied().fold(f64::NEG_INFINITY, |a, b| a.max(b as f64));
     let mut probs = Vec::with_capacity(n);
@@ -794,12 +827,12 @@ pub fn cdf_from_logits_with(logits: &[f32], contract: NumericContract) -> Cdf {
     }
     let inv_sum = 1.0 / sum;
     let probs_f32: Vec<f32> = probs.iter().map(|&p| (p * inv_sum) as f32).collect();
-    Cdf::from_probs(&probs_f32)
+    Cdf::from_probs_total(&probs_f32, total)
 }
 
 /// Decode a symbol with bounds checking, returning AzResult.
 fn decode_checked(
-    dec: &mut RangeDecoder, cdf: &Cdf, vocab_size: usize, token_idx: usize,
+    dec: &mut StreamDecoder, cdf: &Cdf, vocab_size: usize, token_idx: usize,
 ) -> AzResult<u32> {
     dec.decode_symbol_checked(cdf, vocab_size)
         .map(|sym| sym as u32)
@@ -994,6 +1027,7 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
     let mut backbone_str = String::new();
     let mut numeric_str = String::new();
     let mut reset_every_str = String::new();
+    let mut coder_str = String::new();
 
     let mut i = 0;
     while i < args.len() {
@@ -1026,6 +1060,7 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
             "--model-size" => { model_size = next_arg(args, &mut i, "--model-size")?.to_string(); }
             "--backbone" => { backbone_str = next_arg(args, &mut i, "--backbone")?.to_string(); }
             "--numeric" => { numeric_str = next_arg(args, &mut i, "--numeric")?.to_string(); }
+            "--coder" => { coder_str = next_arg(args, &mut i, "--coder")?.to_string(); }
             _ => {}
         }
         i += 1;
@@ -1033,6 +1068,7 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
 
     // Flags with enumerated values: a misspelled value is an error before any work,
     // never a silent default (`--backbone rwkvv` used to compress with Mamba).
+    let coder = parse_coder_flag(&coder_str)?;
     let backbone_cli = parse_backbone_flag(&backbone_str)?;
     let quant_override = parse_quant_override(&quant_str)?;
     check_mode_flag("--e8e9", &e8e9_mode, false)?;
@@ -1076,6 +1112,11 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
         if adaptive_skip > 0 {
             return Err(AzError::Format(
                 "--adaptive-skip is not supported in batch mode (single-file compress only)".into(),
+            ));
+        }
+        if coder != CoderKind::CURRENT {
+            return Err(AzError::Format(
+                "--coder 32 is not supported in batch mode (single-file compress only)".into(),
             ));
         }
         let opts = crate::application::lockstep::BatchOptions {
@@ -1141,7 +1182,7 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
 
     timer.start("encode");
     let mut cm = CmEnsemble::new(v, ngram_scale, bias_lr, mix_eta, true);
-    let mut enc = RangeEncoder::new();
+    let mut enc = StreamEncoder::new(coder);
 
     // R-108: backbone state reset period (header field; Mamba family default 4096).
     let reset_log2 = resolve_reset_log2(&reset_every_str, backbone_choice)?;
@@ -1216,7 +1257,7 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
 
             cm.compute_biases(None);
             cm.combine_into(&mut ensemble_buf, &logits);
-            let cdf = cdf_from_logits(&ensemble_buf);
+            let cdf = cdf_from_logits_with(&ensemble_buf, NumericContract::CURRENT, coder);
             enc.encode_symbol(tok, &cdf);
             softmax_into(&ensemble_buf, &mut probs_buf);
             let prob = probs_buf[tok] as f64;
@@ -1273,7 +1314,7 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
                     // Full path: overwrite ensemble_buf with backbone+CM
                     cm.combine_into(&mut ensemble_buf, &logits);
                 }
-                let cdf = cdf_from_logits(&ensemble_buf);
+                let cdf = cdf_from_logits_with(&ensemble_buf, NumericContract::CURRENT, coder);
                 enc.encode_symbol(tok, &cdf);
                 softmax_into(&ensemble_buf, &mut probs_buf);
                 let prob = probs_buf[tok] as f64;
@@ -1365,11 +1406,12 @@ pub fn cmd_compress(args: &[String]) -> AzResult<()> {
     let input_crc = crc32::crc32(compress_slice);
     let total_u32 = validate_u32_size(total_bytes, "TOTAL_BYTES")?;
 
-    let hdr = build_header_with(
+    let mut hdr = build_header_with(
         total_u32, bias_lr, ngram_scale, mix_eta, &emb_surgery,
         e8e9_applied, shuffle_applied, delta_applied, adaptive_skip,
         backbone_choice, true, mamba_profile, contract, reset_log2,
     )?;
+    declare_coder(&mut hdr, coder);
     let mut output = Vec::with_capacity(hdr.len() + compressed.len() + CRC_SIZE);
     output.extend_from_slice(&hdr);
     output.extend_from_slice(&compressed);
@@ -1563,7 +1605,7 @@ pub fn cmd_decompress(args: &[String]) -> AzResult<()> {
 
     timer.start("decode");
     let mut cm = CmEnsemble::new(v, hdr.ngram_scale, hdr.bias_lr, hdr.mix_eta, hdr.enhanced_cm);
-    let mut dec = RangeDecoder::new(stream);
+    let mut dec = StreamDecoder::new(hdr.coder, stream);
 
     let mut state = model.create_state();
     state.set_reset_every(hdr.reset_every()); // R-108: period from the header
@@ -1615,7 +1657,7 @@ pub fn cmd_decompress(args: &[String]) -> AzResult<()> {
             } else {
                 cm.compute_biases(None);
                 cm.combine_into(&mut ensemble_buf, &logits);
-                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract);
+                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract, hdr.coder);
                 let sym = decode_checked(&mut dec, &cdf, v, t)?;
                 softmax_into(&ensemble_buf, &mut probs_buf);
                 cm.update(&probs_buf, sym as usize);
@@ -1664,7 +1706,7 @@ pub fn cmd_decompress(args: &[String]) -> AzResult<()> {
                 } else {
                     cm.combine_into(&mut ensemble_buf, &logits);
                 }
-                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract);
+                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract, hdr.coder);
                 let sym = decode_checked(&mut dec, &cdf, v, t)?;
                 softmax_into(&ensemble_buf, &mut probs_buf);
                 cm.update(&probs_buf, sym as usize);
@@ -2609,7 +2651,7 @@ mod tests {
         let symbols: Vec<usize> = vec![0, 1, 0, 10, 255, 0, 0, 1, 128, 50];
 
         let encode_once = || {
-            let mut enc = RangeEncoder::new();
+            let mut enc = StreamEncoder::new(CoderKind::CURRENT);
             for &s in &symbols { enc.encode_symbol(s, &cdf); }
             enc.finish()
         };
@@ -2643,8 +2685,8 @@ mod tests {
         let cdf1 = cdf_from_logits(&logits);
         let cdf2 = cdf_from_logits(&logits);
         assert_eq!(cdf1.total, cdf2.total);
-        let mut enc1 = RangeEncoder::new();
-        let mut enc2 = RangeEncoder::new();
+        let mut enc1 = StreamEncoder::new(CoderKind::CURRENT);
+        let mut enc2 = StreamEncoder::new(CoderKind::CURRENT);
         enc1.encode_symbol(42, &cdf1);
         enc2.encode_symbol(42, &cdf2);
         assert_eq!(enc1.finish(), enc2.finish());
@@ -2904,7 +2946,7 @@ mod tests {
             BackboneChoice::Mamba, true, WeightProfile::Q8, 12,
         );
         assert_eq!(with.len(), base.len() + 1);
-        assert_eq!(with[13], 0x11 | V5_PROFILE_RESET_FLAG);
+        assert_eq!(with[13], 0x11 | V5_PROFILE_RESET_FLAG | V5_PROFILE_WIDE_CODER);
         assert_eq!(with[14], 12);
         assert_eq!(with[15..], base[14..]); // optional v4 fields shifted by one more byte
         let hdr = parse_header(&with_payload(&with)).unwrap();
@@ -2968,12 +3010,12 @@ mod tests {
         // R-104: the encoder always writes v5 (PROFILE carries the numeric contract).
         let v4 = all_fields_v4_header();
         assert_eq!(&v4[..8], MAGIC_V4);
-        for (profile, byte) in [(WeightProfile::F32, 0x10u8), (WeightProfile::Q8, 0x11)] {
+        for (profile, byte) in [(WeightProfile::F32, 0x90u8), (WeightProfile::Q8, 0x91)] {
             let v5 = all_fields_header(profile);
             assert_eq!(&v5[..8], MAGIC_V5);
             assert_eq!(v5.len(), v4.len() + 1);
             assert_eq!(v5[8..13], v4[8..13]); // TOTAL_BYTES + FLAGS unchanged
-            assert_eq!(v5[13], byte); // PROFILE: quant | contract 1 (fmath-v1) << 4
+            assert_eq!(v5[13], byte); // PROFILE: quant | contract 1 (fmath-v1) << 4 | WIDE_CODER (R-124)
             assert_eq!(v5[14..], v4[13..]); // optional fields shifted by one byte
         }
     }
@@ -3015,7 +3057,7 @@ mod tests {
                     backbone, true, profile, fma, 0).unwrap();
                 let plain = build_header_with(4321, 0.25, 0.6, 0.02, "center0.3", true, 4, 1, 50,
                     backbone, true, profile, NumericContract::CURRENT, 0).unwrap();
-                assert_eq!(hdr[13], byte);
+                assert_eq!(hdr[13], byte | V5_PROFILE_WIDE_CODER);
                 assert_eq!((&hdr[..13], &hdr[14..]), (&plain[..13], &plain[14..])); // only PROFILE differs
                 let info = parse_header(&with_payload(&hdr)).unwrap();
                 assert_eq!((info.profile, info.numeric_contract), (profile, fma));
@@ -3031,7 +3073,7 @@ mod tests {
         let err = parse_header(&file).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("Mamba family"), "{}", err);
         // The default writer contract is unchanged (contract 1).
-        assert_eq!(all_fields_header(WeightProfile::Q8)[13], 0x11);
+        assert_eq!(all_fields_header(WeightProfile::Q8)[13], 0x11 | V5_PROFILE_WIDE_CODER);
     }
 
     #[test]
@@ -3100,8 +3142,8 @@ mod tests {
     fn cdf_contracts_default_and_agreement() {
         let logits: Vec<f32> = (0..4096).map(|i| ((i * 37 % 101) as f32 - 50.0) * 0.37).collect();
         let cur = cdf_from_logits(&logits);
-        let fm = cdf_from_logits_with(&logits, NumericContract::FmathV1);
-        let leg = cdf_from_logits_with(&logits, NumericContract::LegacyLibm);
+        let fm = cdf_from_logits_with(&logits, NumericContract::FmathV1, CoderKind::CURRENT);
+        let leg = cdf_from_logits_with(&logits, NumericContract::LegacyLibm, CoderKind::CURRENT);
         assert_eq!(cur.total, leg.total);
         for sym in 0..logits.len() {
             assert_eq!(cur.range(sym), fm.range(sym)); // default = CURRENT = fmath-v1
@@ -3167,7 +3209,67 @@ mod tests {
         assert!(parse_profile_byte(0x22).is_err()); // contract 2 with reserved quant Q6
         assert!(parse_profile_byte(0x30).is_err()); // contract 3 (reserved)
         assert_eq!(parse_profile_byte(0x51).unwrap(), (WeightProfile::Q8, fm)); // bit 6 = RESET flag (R-108)
-        assert!(parse_profile_byte(0x81).is_err()); // reserved bit 7
+        assert_eq!(parse_profile_byte(0x91).unwrap(), (WeightProfile::Q8, fm)); // bit 7 = WIDE_CODER (R-124)
+    }
+
+    // ---- R-124: coder declared in the header (PROFILE bit 7) ----
+
+    #[test]
+    fn coder_kind_comes_from_the_header() {
+        // The encoder always declares the 64-bit coder.
+        let new = all_fields_header(WeightProfile::Q8);
+        assert_eq!(parse_header(&with_payload(&new)).unwrap().coder, CoderKind::Range64);
+        // The same header without bit 7 is a pre-R-124 archive: 32-bit coder, same layout.
+        let mut old = new.clone();
+        old[13] &= !V5_PROFILE_WIDE_CODER;
+        let info = parse_header(&with_payload(&old)).unwrap();
+        assert_eq!((info.coder, info.header_size), (CoderKind::Range32, new.len()));
+        // v4 and the legacy magic never carry it.
+        let v4 = parse_header(&with_payload(&all_fields_v4_header())).unwrap();
+        assert_eq!(v4.coder, CoderKind::Range32);
+        assert_eq!((CoderKind::Range32.cdf_total(), CoderKind::Range64.cdf_total()), (1 << 24, 1 << 28));
+        // `--coder 32` writes exactly that pre-R-124 header.
+        let mut redeclared = new.clone();
+        declare_coder(&mut redeclared, CoderKind::Range32);
+        assert_eq!(redeclared, old);
+        declare_coder(&mut redeclared, CoderKind::Range64);
+        assert_eq!(redeclared, new);
+        assert_eq!(parse_coder_flag("").unwrap(), CoderKind::CURRENT);
+        assert_eq!(parse_coder_flag("64").unwrap(), CoderKind::Range64);
+        assert_eq!(parse_coder_flag("32").unwrap(), CoderKind::Range32);
+        assert!(parse_coder_flag("16").is_err());
+    }
+
+    #[test]
+    fn both_coders_roundtrip_through_the_stream_wrappers() {
+        let logits = |t: usize| -> Vec<f32> {
+            (0..1500).map(|i| (((i * 31 + t * 17) % 257) as f32 - 128.0) * 0.21).collect()
+        };
+        // Mostly the most likely symbol, as in a predicted stream; every 9th one is arbitrary
+        // (a mispredicted token costs up to 28 bits with the 2^28 total, 24 with 2^24).
+        let argmax = |l: &[f32]| (0..l.len()).fold(0, |b, i| if l[i] > l[b] { i } else { b });
+        let symbols: Vec<usize> = (0..400)
+            .map(|t| if t % 9 == 8 { (t * 97 + t / 5) % 1500 } else { argmax(&logits(t)) })
+            .collect();
+        let contract = NumericContract::CURRENT;
+        for kind in [CoderKind::Range32, CoderKind::Range64] {
+            let mut enc = StreamEncoder::new(kind);
+            enc.encode_symbol(symbols[0], &Cdf::uniform(1500));
+            for t in 1..symbols.len() {
+                enc.encode_symbol(symbols[t], &cdf_from_logits_with(&logits(t), contract, kind));
+            }
+            let stream = enc.finish();
+            let mut dec = StreamDecoder::new(kind, &stream);
+            let mut out = vec![decode_checked(&mut dec, &Cdf::uniform(1500), 1500, 0).unwrap() as usize];
+            for t in 1..symbols.len() {
+                let cdf = cdf_from_logits_with(&logits(t), contract, kind);
+                out.push(decode_checked(&mut dec, &cdf, 1500, t).unwrap() as usize);
+            }
+            assert_eq!(out, symbols, "{}", kind);
+            // The owned decoder (lockstep slots) follows the same transitions.
+            let mut owned = StreamDecoder::new_owned(kind, stream.clone());
+            assert_eq!(owned.decode_symbol_checked(&Cdf::uniform(1500), 1500).unwrap(), symbols[0]);
+        }
     }
 
     #[test]
@@ -3257,7 +3359,7 @@ mod tests {
         let enc_kernel = Kernel::for_contract(contract);
         let tokens: Vec<usize> = (0..200).map(|i| (i * 7 + i / 3) % vocab).collect();
 
-        let mut enc = RangeEncoder::new();
+        let mut enc = StreamEncoder::new(CoderKind::CURRENT);
         enc.encode_symbol(tokens[0], &Cdf::uniform(vocab));
         for t in 1..tokens.len() {
             enc.encode_symbol(tokens[t], &cdf_from_logits(&logits_after(tokens[t - 1], enc_kernel)));
@@ -3276,10 +3378,11 @@ mod tests {
         assert_eq!(info.numeric_contract, contract);
         let dec_kernel = Kernel::for_contract(info.numeric_contract);
         let (s, crc) = extract_stream_and_crc_v(&file, info.header_size, info.version).unwrap();
-        let mut dec = RangeDecoder::new(s);
+        assert_eq!(info.coder, CoderKind::CURRENT);
+        let mut dec = StreamDecoder::new(info.coder, s);
         let mut out = vec![decode_checked(&mut dec, &Cdf::uniform(vocab), vocab, 0).unwrap() as usize];
         for t in 1..tokens.len() {
-            let cdf = cdf_from_logits_with(&logits_after(out[t - 1], dec_kernel), info.numeric_contract);
+            let cdf = cdf_from_logits_with(&logits_after(out[t - 1], dec_kernel), info.numeric_contract, info.coder);
             out.push(decode_checked(&mut dec, &cdf, vocab, t).unwrap() as usize);
         }
         assert_eq!(out, tokens);

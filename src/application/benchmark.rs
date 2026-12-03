@@ -12,7 +12,7 @@
 use crate::domain::error::{AzError, AzResult, next_arg, parse_arg, read_file};
 use crate::domain::tensor::{softmax, Tensor};
 use crate::domain::cm_ensemble::CmEnsemble;
-use crate::domain::coder::{Cdf, RangeEncoder};
+use crate::domain::coder::{Cdf, CoderKind, StreamEncoder};
 use crate::domain::crc32;
 use crate::application::codec::{cdf_from_logits, CRC_SIZE, build_v4_header};
 use crate::application::model_loader;
@@ -306,7 +306,7 @@ fn compress_and_measure<M: Backbone, T: BackendTokenizer>(
     let total_bytes = data.len();
 
     let mut cm = CmEnsemble::new(v, 0.5, 0.30, 0.01, true);
-    let mut enc = RangeEncoder::new();
+    let mut enc = StreamEncoder::new(CoderKind::CURRENT);
     let mut state = model.create_state();
     let mut scratch = model.create_scratch();
     let mut logits = vec![0.0f32; v];
@@ -355,7 +355,7 @@ fn compress_and_measure<M: Backbone, T: BackendTokenizer>(
     let compressed = enc.finish();
     let elapsed = t_start.elapsed().as_secs_f64();
 
-    // Build AZTH v4 (identical to cmd_compress output)
+    // v4-sized header around the product stream (size accounting only; never decoded)
     let input_crc = crc32::crc32(data);
     let hdr = build_v4_header(
         total_bytes as u32, 0.30, 0.50, 0.01, &emb_surgery, false, 0, 0, 0,

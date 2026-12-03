@@ -31,7 +31,7 @@ use crate::domain::backbone::{
     route_backbone, Backbone, BackboneChoice, BackboneState, BackendTokenizer, WeightProfile,
 };
 use crate::domain::cm_ensemble::CmEnsemble;
-use crate::domain::coder::{Cdf, RangeDecoder};
+use crate::domain::coder::{Cdf, StreamDecoder};
 use crate::domain::content_detect::ContentType;
 use crate::domain::crc32;
 use crate::domain::error::{next_arg, AzError, AzResult};
@@ -473,7 +473,7 @@ fn send_response(stream: &mut TcpStream, status: u16, content_type: &str, body: 
 
 /// Decode a symbol with bounds checking (API path — returns Err).
 fn decode_checked(
-    dec: &mut RangeDecoder, cdf: &Cdf, vocab_size: usize, token_idx: usize,
+    dec: &mut StreamDecoder, cdf: &Cdf, vocab_size: usize, token_idx: usize,
 ) -> Result<u32, String> {
     dec.decode_symbol_checked(cdf, vocab_size)
         .map(|sym| sym as u32)
@@ -515,7 +515,7 @@ pub fn decompress_bytes<M: Backbone, T: BackendTokenizer>(
     let mut cm = CmEnsemble::new(
         v, hdr.ngram_scale, hdr.bias_lr, hdr.mix_eta, hdr.enhanced_cm,
     );
-    let mut dec = RangeDecoder::new(stream);
+    let mut dec = StreamDecoder::new(hdr.coder, stream);
     let mut state = model.create_state();
     state.set_reset_every(hdr.reset_every()); // R-108
     let mut scratch = model.create_scratch();
@@ -534,7 +534,7 @@ pub fn decompress_bytes<M: Backbone, T: BackendTokenizer>(
             } else {
                 cm.compute_biases(None);
                 cm.combine_into(&mut ensemble_buf, &logits);
-                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract);
+                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract, hdr.coder);
                 let sym = decode_checked(&mut dec, &cdf, v, t)?;
                 softmax_into(&ensemble_buf, &mut probs_buf);
                 cm.update(&probs_buf, sym as usize);
@@ -571,7 +571,7 @@ pub fn decompress_bytes<M: Backbone, T: BackendTokenizer>(
                 } else {
                     cm.combine_into(&mut ensemble_buf, &logits);
                 }
-                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract);
+                let cdf = cdf_from_logits_with(&ensemble_buf, hdr.numeric_contract, hdr.coder);
                 let sym = decode_checked(&mut dec, &cdf, v, t)?;
                 softmax_into(&ensemble_buf, &mut probs_buf);
                 cm.update(&probs_buf, sym as usize);

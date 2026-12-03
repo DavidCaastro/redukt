@@ -34,7 +34,8 @@ cargo build --release
 
 A pretrained sequence model (Mamba-130M, or RWKV-7 0.1B when the router classifies the input as generic binary)
 produces per-token probabilities. A context-mixing ensemble of fast online models (order-N and token n-grams, a bias
-head) is blended with the backbone by an adaptive SGD mixer, and the resulting distribution drives a 24-bit range coder.
+head) is blended with the backbone by an adaptive SGD mixer, and the resulting distribution drives a 64-bit range
+coder (28-bit CDF; R-124, 2026-12-03).
 Binary inputs can be preprocessed with E8E9, byte-plane shuffle and delta coding.
 
 ```
@@ -167,6 +168,11 @@ cargo test --release --test roundtrip -- --ignored
 
 Output format: RDKT v5 (adds a PROFILE byte with the weight profile and the numeric contract; since R-104 the encoder
 always writes v5, F32 included). The decoder accepts v2-v5.
+Since 2026-12-03 (R-124) the stream is written with a 64-bit range coder, declared in PROFILE bit 7: archives are
+3-5 % smaller on prose and 13-16 % smaller on logs and invoice XML (5 files measured) at no compute cost. Archives
+written before that date still decode; binaries older than that date cannot read new archives. The figures in this
+README were measured with the previous coder and have not been re-run (enwik8 10 KB is now 0.9250 bpb Q8 /
+0.9219 F32).
 See `docs/api/FORMAT-SPEC.md` for full specification.
 Includes CRC-32 integrity verification, hyperparameter validation, and u32 overflow protection.
 

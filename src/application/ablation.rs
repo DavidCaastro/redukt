@@ -10,58 +10,58 @@
 //! the range coder and the header are the same for every variant, so differences carry over.
 //! Evaluation only — nothing here writes an archive.
 //!
-//! R-124: the `full` variant also codes its token stream for real, with the product CDF
-//! (`cdf_from_logits`), through the 32-bit range coder of the format and through the 64-bit
-//! `WideRangeEncoder`. The `coder-*` rows give the stream sizes (no header, no CRC) and the
-//! code length the quantized CDF allows; the wide stream is decoded back and checked.
+//! R-124: the `full` variant also codes its token stream for real, three ways: the pre-R-124
+//! format (32-bit range, CDF total 2^24), the 64-bit range on that same CDF, and the product
+//! (`coder-product-stream`: 64-bit range, CDF total 2^28). The `coder-*` rows give the stream
+//! sizes (no header, no CRC) and the code length each quantized CDF allows; the 64-bit
+//! streams are decoded back and checked.
 
 use std::sync::Mutex;
 
-use crate::application::codec::cdf_from_logits;
+use crate::application::codec::{cdf_from_logits_total, cdf_from_logits_with};
 use crate::application::model_loader;
 use crate::domain::backbone::{Backbone, WeightProfile};
 use crate::domain::cm_ensemble::CmEnsemble;
-use crate::domain::coder::{Cdf, RangeEncoder, WideRangeDecoder, WideRangeEncoder};
+use crate::domain::coder::{Cdf, CoderKind, RangeEncoder, WideRangeDecoder, WideRangeEncoder};
 use crate::domain::error::{next_arg, parse_arg, AzError, AzResult};
-use crate::domain::fmath::{exp_f64, log_f64};
+use crate::domain::fmath::{exp_f64, log_f64, NumericContract};
 use crate::domain::par_pool;
 use crate::domain::tensor::softmax_into;
 
 /// Components that leave-one-out can drop, in `Variant::drop` order.
 const COMPONENTS: [&str; 6] = ["ngram", "bias", "match", "run", "word", "segment"];
+/// CDF totals (log2) whose code length is scored next to the two the format knows (24, 28).
+const SWEEP_LOG2: [u32; 5] = [25, 26, 27, 29, 30];
 /// Top-K sizes scored with the full CM.
 const TOP_KS: [usize; 4] = [64, 256, 1024, 4096];
 
-/// Real coding of one token stream with both range coders (R-124).
-struct CoderProbe {
-    legacy: RangeEncoder,
-    wide: WideRangeEncoder,
-    /// (cdf_low, cdf_high, total) of every coded token, to decode the wide stream back.
+/// One real coding of the token stream: a range coder fed with one CDF total.
+struct CodedStream {
+    /// (cdf_low, cdf_high, total) of every coded token, to decode a 64-bit stream back.
     intervals: Vec<(u32, u32, u32)>,
     /// Code length the quantized CDF allows: sum of -log2((high - low) / total).
     cdf_bits: f64,
+    wide: WideRangeEncoder,
 }
 
-impl CoderProbe {
-    fn new() -> CoderProbe {
-        CoderProbe { legacy: RangeEncoder::new(), wide: WideRangeEncoder::new(), intervals: Vec::new(), cdf_bits: 0.0 }
+impl CodedStream {
+    fn new() -> CodedStream {
+        CodedStream { intervals: Vec::new(), cdf_bits: 0.0, wide: WideRangeEncoder::new() }
     }
 
-    fn code(&mut self, cdf: &Cdf, tok: usize) {
+    fn code(&mut self, cdf: &Cdf, tok: usize) -> (u32, u32) {
         let (lo, hi) = cdf.range(tok);
-        self.legacy.encode(lo, hi, cdf.total);
         self.wide.encode(lo, hi, cdf.total);
         self.intervals.push((lo, hi, cdf.total));
         let share = (hi - lo) as f64 / cdf.total as f64;
         self.cdf_bits += -share.log2(); // libm-ok: printed code length, never coded
+        (lo, hi)
     }
 
-    /// (CDF bits, legacy stream bytes, wide stream bytes); fails if the wide stream does not
-    /// decode back to the coded intervals.
-    fn finish(self) -> AzResult<(f64, usize, usize)> {
-        let legacy_bytes = self.legacy.finish().len();
-        let wide = self.wide.finish();
-        let mut dec = WideRangeDecoder::new(&wide);
+    /// (CDF bits, stream bytes); fails if the stream does not decode back to the coded intervals.
+    fn finish(self) -> AzResult<(f64, usize)> {
+        let stream = self.wide.finish();
+        let mut dec = WideRangeDecoder::new(&stream);
         for (i, &(lo, hi, total)) in self.intervals.iter().enumerate() {
             let target = dec.target(total);
             if target < lo || target >= hi {
@@ -72,7 +72,69 @@ impl CoderProbe {
             }
             dec.advance(lo, hi, total);
         }
-        Ok((self.cdf_bits, legacy_bytes, wide.len()))
+        Ok((self.cdf_bits, stream.len()))
+    }
+}
+
+/// Real coding of one token stream three ways (R-124): the pre-R-124 format (32-bit range,
+/// CDF total 2^24), the 64-bit range on that same CDF, and the product (64-bit range, CDF
+/// total 2^28).
+struct CoderProbe {
+    legacy: RangeEncoder,
+    wide24: CodedStream,
+    product: CodedStream,
+    /// Code length each total of `SWEEP_LOG2` allows (bits; no stream is coded).
+    sweep_bits: [f64; 5],
+}
+
+/// Sizes a `CoderProbe` measured (streams in bytes, CDF limits in bits).
+struct ProbeSizes {
+    cdf24_bits: f64,
+    legacy_bytes: usize,
+    wide24_bytes: usize,
+    product_cdf_bits: f64,
+    product_bytes: usize,
+    sweep_bits: [f64; 5],
+}
+
+impl CoderProbe {
+    fn new() -> CoderProbe {
+        CoderProbe {
+            legacy: RangeEncoder::new(), wide24: CodedStream::new(), product: CodedStream::new(),
+            sweep_bits: [0.0; 5],
+        }
+    }
+
+    /// Code `tok` under the mixed logits (`None` = first token, uniform as in compress).
+    fn code(&mut self, logits: Option<&[f32]>, v: usize, tok: usize) {
+        let contract = NumericContract::CURRENT;
+        let (old, new) = match logits {
+            Some(l) => (
+                cdf_from_logits_with(l, contract, CoderKind::Range32),
+                cdf_from_logits_with(l, contract, CoderKind::Range64),
+            ),
+            None => (Cdf::uniform(v), Cdf::uniform(v)),
+        };
+        let (lo, hi) = self.wide24.code(&old, tok);
+        self.legacy.encode(lo, hi, old.total);
+        self.product.code(&new, tok);
+        for (bits, &log2) in self.sweep_bits.iter_mut().zip(SWEEP_LOG2.iter()) {
+            let cdf = match logits {
+                Some(l) => cdf_from_logits_total(l, contract, 1 << log2),
+                None => Cdf::uniform(v),
+            };
+            let (lo, hi) = cdf.range(tok);
+            let share = (hi - lo) as f64 / cdf.total as f64;
+            *bits += -share.log2(); // libm-ok: printed code length, never coded
+        }
+    }
+
+    fn finish(self) -> AzResult<ProbeSizes> {
+        let legacy_bytes = self.legacy.finish().len();
+        let (cdf24_bits, wide24_bytes) = self.wide24.finish()?;
+        let (product_cdf_bits, product_bytes) = self.product.finish()?;
+        let sweep_bits = self.sweep_bits;
+        Ok(ProbeSizes { cdf24_bits, legacy_bytes, wide24_bytes, product_cdf_bits, product_bytes, sweep_bits })
     }
 }
 
@@ -139,7 +201,7 @@ impl Variant {
             *m += s;
         }
         if let Some(probe) = self.coder.as_mut() {
-            probe.code(&cdf_from_logits(&self.mixed), tok);
+            probe.code(Some(&self.mixed), self.mixed.len(), tok);
         }
         softmax_into(&self.mixed, &mut self.probs);
         self.ce_bits += -(self.probs[tok].max(1e-30) as f64).log2();
@@ -253,7 +315,7 @@ pub fn cmd_cm_ablate(args: &[String]) -> AzResult<()> {
                 g.step(shared, tok);
             });
         } else if let Some(probe) = variants[0].coder.as_mut() {
-            probe.code(&Cdf::uniform(v), tok); // first token: uniform, as in compress
+            probe.code(None, v, tok);
         }
         for var in variants.iter_mut().filter(|var| !var.backbone_only) {
             var.cm.observe(tok as u32);
@@ -274,17 +336,24 @@ pub fn cmd_cm_ablate(args: &[String]) -> AzResult<()> {
             bits / total as f64, 100.0 * (bits - base) / base);
     }
     if let Some(probe) = variants[0].coder.take() {
-        let (cdf_bits, legacy_bytes, wide_bytes) = probe.finish()?;
+        let z = probe.finish()?;
         let rows = [
-            ("coder-cdf-ideal", cdf_bits),
-            ("coder-legacy-u32-stream", legacy_bytes as f64 * 8.0),
-            ("coder-wide-u64-stream", wide_bytes as f64 * 8.0),
+            ("coder-cdf-ideal", z.cdf24_bits),
+            ("coder-legacy-u32-stream", z.legacy_bytes as f64 * 8.0),
+            ("coder-wide-u64-stream", z.wide24_bytes as f64 * 8.0),
+            ("coder-product-cdf-ideal", z.product_cdf_bits),
+            ("coder-product-stream", z.product_bytes as f64 * 8.0),
         ];
         for (name, bits) in rows {
             println!("{},{},{},{},{:.1},{:.4},{:+.2}", input_path, total, tokens.len(), name, bits,
                 bits / total as f64, 100.0 * (bits - base) / base);
         }
-        eprintln!("[cm-ablate] coder streams: 32-bit {} B, 64-bit {} B (decoded back OK)", legacy_bytes, wide_bytes);
+        for (bits, log2) in z.sweep_bits.iter().zip(SWEEP_LOG2.iter()) {
+            println!("{},{},{},coder-cdf{}-ideal,{:.1},{:.4},{:+.2}", input_path, total, tokens.len(), log2, bits,
+                bits / total as f64, 100.0 * (bits - base) / base);
+        }
+        eprintln!("[cm-ablate] coder streams: 32-bit {} B, 64-bit {} B, product (64-bit, CDF 2^28) {} B \
+            (64-bit streams decoded back OK)", z.legacy_bytes, z.wide24_bytes, z.product_bytes);
     }
     Ok(())
 }

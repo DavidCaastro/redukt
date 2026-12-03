@@ -97,18 +97,27 @@ run, word and segment models buy nothing on any of 5 files. Top-K logits with a 
 K=1024 +0.8..+1.6 %, K=256 +2.6..+7.9 %. **Finding (-> R-124, proposed): the range coder loses 0.07-0.12 bits per
 token** (`u32` range in [2^24, 2^32) against a 2^24 CDF total): archives are +3.3..+3.6 % over the ideal length on
 prose and **+17..+22 % on facturae and apache**; a 64-bit range would recover it at zero compute, but it changes
-the coded stream (format decision). **R-124 evidence, MEASURED 2026-12-03**
-(`docs/internal/research/fase21-r117-part2-2026-12-03.md`, `data/benchmark/results/range-coder-wide-2026-12-03/`):
-the 64-bit coder exists in `domain/coder.rs` (`WideRangeEncoder`, evaluation only, no archive uses it) and
-`cm-ablate` codes the real stream with both coders: archive (stream + 20 B, PROJECTED) enwik8 10 KB 1,241 -> 1,185 B
-(-4.5 %), enwik8 100 KB -3.2 %, dickens 100 KB -3.4 %, facturae **-12.5 %**, apache 50 KB **-15.6 %** (less than
-the derived -15..-20 %); the 64-bit stream is within 6 bits of the CDF limit, and on logs / XML the CDF floor
-(minimum frequency 1 of 2^24 for 50,280 tokens) leaves +0.7..+0.9 %. Never quote these as product figures: R-124 is
-still PROPOSED. Still open in R-117: host split on the T4 and the two-level head — both kernels
-(`notebooks/fase21-host-split.py`, `notebooks/two-level-head.py`) were pushed to Kaggle on 2026-12-03 and stayed
-in the GPU queue; nothing measured, and the modified CUDA plugin (`REDUKT_GPU_TIMING=1`) has not been compiled yet. Tools: `compress` / `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F
-[--bytes N]` scores full / backbone-only / leave-one-out / top-K in one backbone pass and prints the real
-stream size with the 32-bit and the 64-bit coder (evaluation only).
+the coded stream (format decision). **R-124 DONE 2026-12-03 (owner approved the format change;
+`docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`, `data/benchmark/results/range-coder-r124-2026-12-03/`):**
+PROFILE bit 7 = WIDE_CODER; every encoder (CLI single, lockstep batch, plugin path, `redukt api`) now writes a
+64-bit range coder (`domain/coder.rs`: `CoderKind`, `StreamEncoder` / `StreamDecoder`) with a CDF total of 2^28,
+and every decoder takes the coder from the header (older archives, bit 7 clear, still decode with the 32-bit
+coder). Real archives, MEASURED (Q8, roundtrip 5/5, batch == single): enwik8 10 KB 1,241 -> **1,184 B** (-4.6 %),
+enwik8 100 KB 12,737 -> **12,334 B** (-3.2 %), dickens 100 KB 13,377 -> 12,924 B (-3.4 %), facturae 39 KB 1,224 ->
+**1,063 B (-13.2 %)**, apache 50 KB 1,273 -> **1,065 B (-16.3 %)**; the stream is within +0.11 % of the ideal
+length on all of them. The CDF total was chosen by a measured sweep (2^24..2^30): larger totals help cheap tokens
+(2^24 costs +0.7..+0.9 % on logs / XML) and penalize mispredicted ones (2^30 costs +0.05..+0.10 % on prose); 2^28
+is within 0.06 % of the best on every file. `compress --coder 32` (single file) reproduces pre-R-124 archives byte
+for byte. NOT verified: Windows == Linux on a new-coder archive (no Linux toolchain locally; the old fixtures are
+still reproduced with `--coder 32`), the GPU plugin path, and **every benchmark table below, which predates
+R-124** (10 KB windows, whole files, T4 curves, short messages: upper bounds until re-measured). PROFILE has no
+reserved bit left. It is ratio at zero compute and does not change the Fase 20 verdict. Still open in R-117: host
+split on the T4 (`notebooks/fase21-host-split.py`, pinned to the commit before R-124; started running on Kaggle
+after hours in the queue) and the two-level head (`notebooks/two-level-head.py`: version 1 ran out of GPU memory
+in the reference Mamba scan, version 2 pushed with 2 windows per batch); nothing measured yet. Tools: `compress` /
+`decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
+backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
+64-bit coder on the old CDF and the product coder, and scores CDF totals 2^25..2^30 (evaluation only).
 The metric is cost per GB (throughput per vCPU or per GPU-hour), NOT throughput per machine.
 Competitive reference (2026-11-10, `docs/internal/research/competitive-position-2026-11-10/REPORT.md`): no
 commercial neural lossless compressor exists for text/XML/logs (the category is empty for cost reasons, CIDR 2026
@@ -143,7 +152,7 @@ deployment, never to discard a technology. Rules:
 ## Product Scope
 
 This repo is COMPRESSION ONLY. No chat, no generation, no QA, no probes.
-Commands: compress, decompress, hybrid-eval, baseline, cm-eval, api.
+Commands: compress, decompress, hybrid-eval, baseline, cm-eval, cm-ablate (evaluation), api.
 
 ## Architecture
 
@@ -191,13 +200,17 @@ TOTAL_BYTES: 4B  LE
 FLAGS:       1B  (same bits as v4)
 PROFILE:     1B  (bits 0-3 QUANT: 0=F32, 1=Q8, 2=Q6 reserved;
                   bits 4-5 NUMERIC_CONTRACT: 0=legacy libm, 1=fmath-v1, 2=fma-v1, 3=error before model load;
-                  bit 6 RESET_PERIOD -> 1 B RESET_LOG2 follows (R-108); bit 7 reserved)
+                  bit 6 RESET_PERIOD -> 1 B RESET_LOG2 follows (R-108);
+                  bit 7 WIDE_CODER (R-124): 1 = 64-bit range coder, CDF total 2^28 (always written);
+                  0 = 32-bit range coder, CDF total 2^24 (archives before 2026-12-03))
 [optional blocks as v4]  STREAM  CRC32 (4B)
 ```
 Header: 14B up to 36B. R-108 (2026-11-10): PROFILE bit 6 = RESET_PERIOD, followed by 1 B RESET_LOG2 (8..=20); the
 Mamba family and the GPU plugin (same Mamba-130M) write it by default (12 = 4096 forwards: PROFILE 0x50 F32 /
 0x51 Q8; plugin 0x50), `--reset-every 0` omits it, RWKV never. Decoder applies the period from the header;
-pre-R-108 decoders reject it up front.
+pre-R-108 decoders reject it up front. R-124 (2026-12-03): bit 7 is always set, so default archives carry
+PROFILE 0xD0 (F32) / 0xD1 (Q8), 0xE0 / 0xE1 with `--numeric fma`, RWKV 0x90; pre-R-124 decoders reject them up
+front ("reserved bits"). `compress --coder 32` writes the old bytes (0x50 / 0x51).
 Since R-104 F1 (51dafd9) the encoder ALWAYS writes v5: F32 -> PROFILE 0x10, Q8 -> 0x11
 (contract 1 = pure-Rust `fmath` exp/log, `src/domain/fmath.rs`). The coded stream is identical to v4/libm (6/6 cases);
 only the header changes (+1 B for F32). v2-v4 and early v5 (bits 4-5 = 0) decode via the legacy libm branch.
@@ -339,6 +352,11 @@ same aggregate throughput).
 Use `--quant f32|q8|q4|auto` to force quantization, `--backbone rwkv|mamba|auto`.
 
 ### Reference BPB (enwik8 10KB)
+- **compress (Mamba+CM Q8, RDKT v5 + R-124 64-bit coder, `--bytes 10240`)**: **0.9250 BPB (1,184 B)**, sha256
+  3be9661a... [MEASURED: 2026-12-03, Windows] — current reference; F32: **0.9219 BPB (1,180 B)**, sha256 f1bdf91d...
+- **compress (Mamba+CM Q8, enwik8 100 KB, R-124)**: **0.9636 BPB (12,334 B)** [MEASURED: 2026-12-03]
+- The entries below are the 32-bit coder (`compress --coder 32` reproduces them); every table further down
+  was measured with it and has not been re-run.
 - **compress (Mamba+CM F32, AZTH v5 + R-108 RESET_LOG2, `--bytes 10240`)**: 0.9648 BPB (1,235 B) [MEASURED: 2026-11-10]
   (current reference; 0.9641 before R-108 and 0.9633 under v4 — same coded stream, +1 B header each time)
 - **compress (Mamba+CM Q8, AZTH v5 + R-108)**: 0.9695 BPB (1,241 B; 0.9688 before R-108) [MEASURED: 2026-11-10]
@@ -348,7 +366,8 @@ Use `--quant f32|q8|q4|auto` to force quantization, `--backbone rwkv|mamba|auto`
   divergence (R-104); the figures in the tables below were measured with that older binary
 - **compress (RWKV+CM, AZTH v4)**: 1.3312 BPB [MEASURED: 2026-10-30]
 - **cross-entropy (hybrid-eval, RWKV)**: 1.2813 BPB (Q8)
-- **coder efficiency**: 94.5% on enwik8 Mamba, 96.0% RWKV
+- **coder efficiency**: 94.5% on enwik8 Mamba, 96.0% RWKV with the 32-bit coder; since R-124 the stream is
+  within +0.11 % of the ideal length (5 files)
 
 ### Strongest Results (dual-backbone, actual AZTH, 10KB)
 | File | Redukt BPB | brotli-11 | Δ | Backbone |
@@ -442,7 +461,8 @@ Aggregate gain ~9x per machine over the 34 tok/s start, but per-vCPU efficiency 
 See "Commercial Target". Next lever: host pipeline of the plugin lockstep (R-110), then GPU batch kernels.
 The idle re-measurement (12 files = 75,398 tokens; 32 files = 198,844 tokens) and an independent review confirmed the BPB
 gates exactly and batch-vs-single identity (N=1,2,3, both directions). `redukt api` has byte-for-byte parity with the CLI
-(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-03: 324 unit + 3 lint + 6 integration; 2026-11-16: 319 unit; before, 2026-11-14): 318 unit + 3 lint +
+(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-03, after R-124: 326 unit + 3 lint + 6 integration, and all 20 + 2 integration tests with real
+weights; before R-124 the same day: 324 unit; 2026-11-16: 319 unit; before, 2026-11-14): 318 unit + 3 lint +
 5 integration (+ 6 / 15 ignored; all ignored integration tests pass with real weights, 07-legacy-fixes §11).
 Status: R-098/R-099/R-100 done; R-102 GCP verified locally in a container (not deployed on real GCP); R-103 CUDA FFI v2
 validated on Kaggle T4 (3a2e8be: roundtrip, BPB == CPU, batch 1,117 tok/s, ~2% of the state-bandwidth

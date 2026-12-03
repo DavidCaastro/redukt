@@ -31,6 +31,41 @@ impl fmt::Display for DecodeError {
     }
 }
 
+/// Which range coder a stream uses (R-124). Declared in the RDKT header (PROFILE bit 7).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CoderKind {
+    /// 32-bit range, CDF total 2^24: AZTH v2-v5 and RDKT v5 archives written before R-124.
+    Range32,
+    /// 64-bit range, CDF total 2^28, shortest tail: what the encoder writes since R-124.
+    Range64,
+}
+
+impl CoderKind {
+    /// The coder this build writes.
+    pub const CURRENT: CoderKind = CoderKind::Range64;
+
+    /// Total of the quantized CDF the coder works with. The 32-bit range cannot afford more
+    /// than 2^24; the 64-bit one keeps `range / total >= 2^28` with 2^28, and the minimum
+    /// frequency of 1 then reserves 16 times less probability mass. 2^28 was chosen by
+    /// measurement (2026-12-03, totals 2^24..2^30 on five files): a larger total helps
+    /// cheap tokens (logs, XML) and makes a badly mispredicted token dearer (prose).
+    pub fn cdf_total(self) -> u32 {
+        match self {
+            CoderKind::Range32 => TOP,
+            CoderKind::Range64 => WIDE_CDF_TOTAL,
+        }
+    }
+}
+
+impl fmt::Display for CoderKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            CoderKind::Range32 => "32-bit range",
+            CoderKind::Range64 => "64-bit range",
+        })
+    }
+}
+
 /// Quantized cumulative distribution function for range coding.
 pub struct Cdf {
     cdf: Vec<u32>,
@@ -39,10 +74,15 @@ pub struct Cdf {
 
 impl Cdf {
     /// Build CDF from probability distribution.
-    /// Every symbol gets minimum frequency 1. Total = 2^24.
+    /// Every symbol gets minimum frequency 1. Total = 2^24 (the 32-bit coder's CDF).
+    #[cfg(test)]
     pub fn from_probs(probs: &[f32]) -> Self {
+        Self::from_probs_total(probs, TOP)
+    }
+
+    /// `from_probs` with an explicit total (`CoderKind::cdf_total`, at most 2^31).
+    pub fn from_probs_total(probs: &[f32], total: u32) -> Self {
         let n = probs.len();
-        let total = TOP;
         let min_alloc = n as u64;
         assert!((total as u64) > min_alloc, "vocab {} exceeds CDF total {}", n, total);
         let remaining = total as u64 - min_alloc;
@@ -283,6 +323,7 @@ impl<'a> RangeDecoder<'a> {
     }
 
     /// Decode one symbol, validating it falls within `[0, vocab_size)`.
+    #[cfg(test)]
     pub fn decode_symbol_checked(
         &mut self, cdf: &Cdf, vocab_size: usize,
     ) -> Result<usize, DecodeError> {
@@ -296,12 +337,14 @@ impl<'a> RangeDecoder<'a> {
 
 /// Lower bound of the normalized 64-bit range.
 const WIDE_TOP: u64 = 1 << 56;
+/// CDF total used with the 64-bit range (`CoderKind::Range64`). Frozen in the format.
+const WIDE_CDF_TOTAL: u32 = 1 << 28;
 
-/// Range encoder with a 64-bit range (R-124). Evaluation only: no archive format uses it yet.
+/// Range encoder with a 64-bit range (R-124): the coder of archives with PROFILE bit 7.
 ///
 /// Same carry-propagation scheme as `RangeEncoder`, with the range kept in [2^56, 2^64).
-/// Against a CDF total of 2^24 the quotient `range / total` is at least 2^32, so the
-/// truncation of the division wastes less than 2^-32 of the range per symbol (the 32-bit
+/// Against a CDF total of 2^28 the quotient `range / total` is at least 2^28, so the
+/// truncation of the division wastes less than 2^-28 of the range per symbol (the 32-bit
 /// coder keeps the quotient in 1..=255 and wastes up to half of it). `finish` writes the
 /// shortest tail that still identifies the final interval; the decoder pads with zeros.
 pub struct WideRangeEncoder {
@@ -355,10 +398,14 @@ impl WideRangeEncoder {
     }
 
     /// Encode a symbol using a Cdf table.
-    #[cfg(test)]
     pub fn encode_symbol(&mut self, symbol: usize, cdf: &Cdf) {
         let (lo, hi) = cdf.range(symbol);
         self.encode(lo, hi, cdf.total);
+    }
+
+    /// Current output size estimate.
+    pub fn size(&self) -> usize {
+        self.output.len() + if self.first { 0 } else { 1 } + self.ff_count as usize
     }
 
     /// Finish encoding. Returns compressed bytes.
@@ -394,12 +441,21 @@ impl WideRangeEncoder {
 pub struct WideRangeDecoder<'a> {
     range: u64,
     code: u64,
-    input: &'a [u8],
+    input: std::borrow::Cow<'a, [u8]>,
     pos: usize,
 }
 
 impl<'a> WideRangeDecoder<'a> {
     pub fn new(input: &'a [u8]) -> Self {
+        Self::from_cow(std::borrow::Cow::Borrowed(input))
+    }
+
+    /// Decoder that owns its input (lockstep slots outlive any borrow).
+    pub fn new_owned(input: Vec<u8>) -> WideRangeDecoder<'static> {
+        WideRangeDecoder::from_cow(std::borrow::Cow::Owned(input))
+    }
+
+    fn from_cow(input: std::borrow::Cow<'a, [u8]>) -> Self {
         let mut dec = Self { range: u64::MAX, code: 0, input, pos: 0 };
         for _ in 0..8 {
             dec.code = (dec.code << 8) | dec.next_byte() as u64;
@@ -435,11 +491,82 @@ impl<'a> WideRangeDecoder<'a> {
     }
 
     /// Decode one symbol using a Cdf table.
-    #[cfg(test)]
     pub fn decode_symbol(&mut self, cdf: &Cdf) -> usize {
         let (sym, lo, hi) = cdf.lookup(self.target(cdf.total));
         self.advance(lo, hi, cdf.total);
         sym
+    }
+}
+
+/// The encoder of one coded stream, of the kind the header declares.
+pub enum StreamEncoder {
+    Narrow(RangeEncoder),
+    Wide(WideRangeEncoder),
+}
+
+impl StreamEncoder {
+    pub fn new(kind: CoderKind) -> Self {
+        match kind {
+            CoderKind::Range32 => StreamEncoder::Narrow(RangeEncoder::new()),
+            CoderKind::Range64 => StreamEncoder::Wide(WideRangeEncoder::new()),
+        }
+    }
+
+    pub fn encode_symbol(&mut self, symbol: usize, cdf: &Cdf) {
+        match self {
+            StreamEncoder::Narrow(e) => e.encode_symbol(symbol, cdf),
+            StreamEncoder::Wide(e) => e.encode_symbol(symbol, cdf),
+        }
+    }
+
+    /// Current output size estimate.
+    pub fn size(&self) -> usize {
+        match self {
+            StreamEncoder::Narrow(e) => e.size(),
+            StreamEncoder::Wide(e) => e.size(),
+        }
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        match self {
+            StreamEncoder::Narrow(e) => e.finish(),
+            StreamEncoder::Wide(e) => e.finish(),
+        }
+    }
+}
+
+/// The decoder of one coded stream, of the kind the header declares.
+pub enum StreamDecoder<'a> {
+    Narrow(RangeDecoder<'a>),
+    Wide(WideRangeDecoder<'a>),
+}
+
+impl<'a> StreamDecoder<'a> {
+    pub fn new(kind: CoderKind, input: &'a [u8]) -> Self {
+        match kind {
+            CoderKind::Range32 => StreamDecoder::Narrow(RangeDecoder::new(input)),
+            CoderKind::Range64 => StreamDecoder::Wide(WideRangeDecoder::new(input)),
+        }
+    }
+
+    /// Decoder that owns its input (lockstep slots outlive any borrow).
+    pub fn new_owned(kind: CoderKind, input: Vec<u8>) -> StreamDecoder<'static> {
+        match kind {
+            CoderKind::Range32 => StreamDecoder::Narrow(RangeDecoder::new_owned(input)),
+            CoderKind::Range64 => StreamDecoder::Wide(WideRangeDecoder::new_owned(input)),
+        }
+    }
+
+    /// Decode one symbol, validating it falls within `[0, vocab_size)`.
+    pub fn decode_symbol_checked(&mut self, cdf: &Cdf, vocab_size: usize) -> Result<usize, DecodeError> {
+        let sym = match self {
+            StreamDecoder::Narrow(d) => d.decode_symbol(cdf)?,
+            StreamDecoder::Wide(d) => d.decode_symbol(cdf),
+        };
+        if sym >= vocab_size {
+            return Err(DecodeError::SymbolOutOfRange { symbol: sym, vocab_size });
+        }
+        Ok(sym)
     }
 }
 

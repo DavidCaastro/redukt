@@ -35,7 +35,7 @@ use crate::domain::backbone::{
     Backbone, BackboneChoice, BackboneScratch, BackboneState, BackendTokenizer, WeightProfile,
 };
 use crate::domain::cm_ensemble::CmEnsemble;
-use crate::domain::coder::{Cdf, RangeDecoder, RangeEncoder};
+use crate::domain::coder::{Cdf, CoderKind, StreamDecoder, StreamEncoder};
 use crate::domain::crc32;
 use crate::domain::error::{validate_u32_size, AzError, AzResult};
 use crate::domain::par_pool;
@@ -92,9 +92,9 @@ struct Active {
 }
 
 enum Io {
-    Encode { tokens: Vec<u32>, enc: RangeEncoder, meta: EncodeMeta },
+    Encode { tokens: Vec<u32>, enc: StreamEncoder, meta: EncodeMeta },
     Decode {
-        dec: RangeDecoder<'static>,
+        dec: StreamDecoder<'static>,
         out: Vec<u8>,
         crc: u32,
         expected_crc: u32,
@@ -292,11 +292,11 @@ fn admit(w: &mut Work, adm: Admission, v: usize) {
     let (name, cm, io) = match adm {
         Admission::Encode { name, tokens, meta } => {
             let cm = CmEnsemble::new(v, meta.ngram_scale, meta.bias_lr, meta.mix_eta, true);
-            (name, cm, Io::Encode { tokens, enc: RangeEncoder::new(), meta })
+            (name, cm, Io::Encode { tokens, enc: StreamEncoder::new(CoderKind::CURRENT), meta })
         }
         Admission::Decode { name, stream, expected_crc, hdr } => {
             let cm = CmEnsemble::new(v, hdr.ngram_scale, hdr.bias_lr, hdr.mix_eta, hdr.enhanced_cm);
-            let dec = RangeDecoder::new_owned(stream);
+            let dec = StreamDecoder::new_owned(hdr.coder, stream);
             let out = Vec::with_capacity(hdr.total_bytes);
             let crc = crc32::CRC32_INIT;
             (name, cm, Io::Decode { dec, out, crc, expected_crc, written: 0, hdr })
@@ -366,7 +366,7 @@ fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
                 lap(&mut t, &mut host[0]);
                 a.cm.combine_into(ensemble, logits);
                 lap(&mut t, &mut host[1]);
-                let cdf = cdf_from_logits_with(ensemble, hdr.numeric_contract);
+                let cdf = cdf_from_logits_with(ensemble, hdr.numeric_contract, hdr.coder);
                 lap(&mut t, &mut host[2]);
                 let r = dec.decode_symbol_checked(&cdf, v);
                 lap(&mut t, &mut host[3]);
@@ -441,7 +441,7 @@ fn finish<T: BackendTokenizer>(w: &mut Work, _tokenizer: &T) -> StreamResult {
 }
 
 /// Header + stream + CRC, exactly as `cmd_compress` writes them.
-fn encode_output(enc: RangeEncoder, m: &EncodeMeta) -> AzResult<Vec<u8>> {
+fn encode_output(enc: StreamEncoder, m: &EncodeMeta) -> AzResult<Vec<u8>> {
     let compressed = enc.finish();
     let total_u32 = validate_u32_size(m.total_bytes, "TOTAL_BYTES")?;
     let hdr = build_header(

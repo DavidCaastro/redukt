@@ -176,8 +176,11 @@ def load_backbone(device):
     return model, (lambda text: tok(text, add_special_tokens=False)["input_ids"])
 
 
-def hidden_states(model, ids, device, batch=16):
-    """H[t] = backbone output after reading ids[t], fresh state every CHUNK tokens; target Y[t] = ids[t + 1]."""
+def hidden_states(model, ids, device, batch=2):
+    """H[t] = backbone output after reading ids[t], fresh state every CHUNK tokens; target Y[t] = ids[t + 1].
+
+    `batch` stays small: the reference Mamba scan materializes [batch, 1536, CHUNK, 16] floats per layer
+    (0.4 GB per window of 4096 tokens); 16 windows asked for 6 GB at once and ran out of memory on the T4."""
     n = len(ids) - 1
     width_of = lambda s: min(CHUNK, n - s)
     starts = list(range(0, n, CHUNK))
