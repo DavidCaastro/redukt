@@ -75,6 +75,18 @@ Admitted paths to close it (every new phase must justify itself against one of t
 **Verdict of Fase 20 (2026-11-11): Redukt is NOT viable as a storage-saving product** (cost 100-170x the value;
 paths 1 and 2 closed by measurement). The only candidate segment is narrowband satellite messaging. Do not
 start storage-oriented optimization work (kernels, quantization, fast tier) without new evidence.
+**Fase 21 (opened 2026-12-03 as a plan, nothing measured; `docs/internal/research/cost-wall-plan-2026-12-03.md`,
+ROADMAP Fase 21, R-117 to R-123):** the owner asked for a route through the cost wall. New evidence: (1) CODE — per
+token and stream the host runs 15-20 passes over the 50,280-entry vocabulary, two of them full softmaxes
+(`lockstep.rs:312-316`, `cm_ensemble.rs:68-106`, `codec.rs:785-798`), about $5/GB of host alone (DERIVED);
+(2) REPORTED — ts_zip (RWKV 169M) at 1 MB/s on an RTX 4090 = $0.04-0.13/GB at 2026 rental prices, ~500x Redukt's
+CLI on a T4. Path 1 is reopened in a different order: R-117 measure (host split, CM ablation, top-k / two-level
+head loss) -> R-118 no duplicate softmax -> R-119 device-side CM mix + softmax + CDF (absorbs R-110) -> R-120
+prefill encoding of 4096-token segments -> R-121 decode kernels -> R-122 distilled factorized output head (only
+if <= +5 % bpb) -> R-123 head-to-head with ts_zip and paq8px. Only R-117 is unconditional; stop rule: if CLI
+tok/s stay flat with N after R-119, the phase stops. Text only (E2 holds outside prose); the Fase 20 verdict
+stands until these gates are measured, and market size is not addressed (net ~$0.10-0.18/GB of text over 7 years
+at $0.15/GB).
 The metric is cost per GB (throughput per vCPU or per GPU-hour), NOT throughput per machine.
 Competitive reference (2026-11-10, `docs/internal/research/competitive-position-2026-11-10/REPORT.md`): no
 commercial neural lossless compressor exists for text/XML/logs (the category is empty for cost reasons, CIDR 2026

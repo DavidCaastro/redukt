@@ -5,6 +5,39 @@
 
 ---
 
+## Prioridad vigente (2026-12-03) — ver Fase 21
+
+**Qué cambia**: el dueño pide una ruta para romper el muro de coste. La revisión del 2026-12-03
+(`docs/internal/research/cost-wall-plan-2026-12-03.md`) concluye que el muro no es físico sino del pipeline:
+ts_zip (RWKV 169M) declara 1 MB/s en una RTX 4090 = $0.04-0.13/GB a precios de alquiler de 2026 (cifra de
+terceros, no reproducida), unas 500x por encima de Redukt por la CLI en T4 con un modelo del mismo tamaño. En
+el código, el host hace 15-20 pasadas sobre las 50,280 entradas del vocabulario por token y stream (dos softmax
+completos, uno en f64) y recibe ~200 KB de logits: solo el host cuesta ~$5/GB (derivado).
+
+**Se reabre la vía 1 (GPU) con otro orden**: primero sacar del host el trabajo sobre el vocabulario, después
+codificar en prefill, después kernels. R-110 deja de estar deprecada y queda absorbida por R-119. La cabeza
+factorizada (idea del PDF `docs/research/Factorización de Tokens y Embeddings.pdf`) entra como R-122,
+condicionada a medida.
+
+| Orden | Tarea | Qué decide | Estado |
+|---|---|---|---|
+| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PENDIENTE (siguiente) |
+| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | CONDICIONADA a R-117 |
+| 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | CONDICIONADA a R-117 |
+| 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
+| 5 | R-121 — kernels de decodificación (estado BF16, tensor cores, N alto) | descompresión <= $1/GB | CONDICIONADA a R-120 |
+| 6 | R-122 — cabeza de salida factorizada destilada | -30 % FLOPs y ~110x menos trabajo sobre vocabulario; CPU de referencia | CONDICIONADA a R-117 (pérdida <= +5 %) |
+| 7 | R-123 — cara a cara con ts_zip y paq8px, coste por GB medido; enrutador fuera de prosa | si hay producto de texto | CONDICIONADA a R-120 |
+
+**Lo que NO cambia**: el veredicto de la Fase 20 sigue vigente hasta que se midan los gates de la Fase 21; nada
+de lo anterior es una medida nueva de Redukt. El plan es de texto (fuera de la prosa paq8px gana a Mamba-130M,
+E2) y no resuelve el tamaño de mercado: a $0.15/GB el neto en texto es ~$0.10-0.18 por GB a 7 años.
+
+**Regla de parada**: si tras R-119 los tok/s por la CLI siguen planos con N, el cuello no es el supuesto y la
+fase se detiene y se documenta.
+
+---
+
 ## Prioridad vigente (2026-11-11) — ver Fase 20
 
 **Diagnóstico**: comprimir 1 GB cuesta $33-60 (CPU spot $56, T4 por la CLI $33-38) y el ahorro de almacenamiento
@@ -3151,6 +3184,82 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 
 ---
 
+## Fase 21: Romper el muro de coste — pipeline de probabilidad fuera del host (R-117 → R-123)
+
+> **Objetivo**: llevar el coste de comprimir texto de $33-38/GB (T4 por la CLI) a la zona de $0.10-0.30/GB, con
+> gates medidos en cada etapa.
+> **Origen**: petición del dueño del 2026-12-03 tras revisar `docs/research/Factorización de Tokens y
+> Embeddings.pdf`. Análisis y fuentes: `docs/internal/research/cost-wall-plan-2026-12-03.md`.
+> **Evidencia nueva frente a la Fase 20**: (1) lectura del código: 15-20 pasadas de 50,280 entradas por token en
+> el host, con dos softmax completos (`lockstep.rs:312-316`, `cm_ensemble.rs:68-106`, `codec.rs:785-798`);
+> (2) ts_zip a 1 MB/s en RTX 4090 valorado con precios de 2026 = $0.04-0.13/GB (terceros, no reproducido);
+> (3) la codificación puede hacerse en prefill porque los tokens se conocen (hipótesis, sin medir).
+> **Budget**: $0 hasta R-120 (Kaggle T4 gratuito + portátil).
+> **Alcance**: texto en lenguaje natural. Fuera de la prosa no se optimiza (E2).
+> **Regla de parada**: R-119 sin escalado con N -> la fase se detiene.
+
+- R-117: Medir antes de construir
+  - **Estado**: PENDIENTE (siguiente; única etapa que no depende de otra)
+  - **Prioridad**: P0 — decide todas las demás
+  - **Subtareas**:
+    - [ ] Instrumentar el lockstep del plugin: copia de logits / `compute_biases` + `combine_into` / CDF /
+          segundo softmax + `update` / coder, en ms por token-stream (T4 + 4 vCPU, N=12 y N=128)
+    - [ ] Ablación del CM sobre Mamba-130M: bpb sin cada componente (ngram, match, run, word, segment, bias,
+          mixer) en enwik8 100 KB, dickens y un fichero de industria
+    - [ ] Offline (PyTorch, T4): pérdida de bpb de top-k + escape (k = 64, 256, 1024) y de una cabeza de dos
+          niveles destilada sobre el backbone congelado
+  - **Criterios de aceptación**:
+    - Tabla ms por fase que sume los ~0.85 ms medidos en run-e-batch
+    - Decisión por componente del CM: se queda si aporta >= 1-2 % de bpb
+    - Pérdida de bpb de top-k y de la cabeza de dos niveles con su intervalo
+
+- R-118: Host sin trabajo duplicado (palanca A)
+  - **Estado**: CONDICIONADA a R-117
+  - **Qué**: una sola exponencial por token (la CDF y la actualización del CM comparten las probabilidades) y
+    sin asignaciones por token en `cdf_from_logits`
+  - **Criterio**: mismo sha256 en los ficheros de referencia (F32 y Q8), batch == single, tok/s de host medidos
+    antes y después. Si la salida no puede quedar idéntica, exige perfil nuevo en la cabecera y pasa a R-119
+
+- R-119: Pipeline de probabilidad en el dispositivo (palanca B; absorbe R-110)
+  - **Estado**: CONDICIONADA a R-117
+  - **Qué**: mezcla del CM, softmax y construcción de la CDF en la GPU; el host recibe el intervalo del token al
+    codificar y envía el valor objetivo al decodificar. `exp` y sumas con orden fijo en el dispositivo. Tier
+    numérico nuevo declarado en PROFILE (enmienda a `docs/api/FORMAT-SPEC.md` cuando se especifique); la CPU
+    debe poder decodificarlo (principio de portabilidad)
+  - **Criterio**: tok/s por la CLI >= arnés FFI (1,117 a N=128) y creciente con N; roundtrip + CRC; BPB dentro
+    de +5 % del tier CPU; batch == single
+  - **Riesgo**: determinismo GPU <-> CPU de la tubería de probabilidad (ts_zip lo declara; no documenta cómo)
+
+- R-120: Codificación en prefill (palanca D)
+  - **Estado**: CONDICIONADA a R-119
+  - **Qué**: al comprimir, procesar cada segmento de 4096 tokens capa a capa (los pesos se leen una vez por capa
+    y lote; el estado recurrente no viaja por token). La descompresión sigue paso a paso
+  - **Criterio**: archivo idéntico al del modo secuencial; >= 20K tok/s en T4; coste de compresión medido en
+    $/GB
+
+- R-121: Kernels de decodificación (palanca C)
+  - **Estado**: CONDICIONADA a R-120
+  - **Qué**: estado en BF16, tensor cores, bucle en dispositivo, N = 512-2048
+  - **Criterio**: descompresión <= $1 por GB bruto en la GPU de mejor $/GB medida
+
+- R-122: Cabeza de salida factorizada (palanca E)
+  - **Estado**: CONDICIONADA a R-117 (pérdida de bpb <= +5 %)
+  - **Qué**: predecir el token como dos factores (~224 x ~224) con una cabeza destilada sobre el backbone
+    congelado; el CM y el coder pasan a trabajar sobre los factores. Perfil nuevo en la cabecera
+  - **Criterio**: BPB dentro del presupuesto en enwik8 + 2 ficheros; forward de CPU >= 1.3x; todos los gates de
+    determinismo
+
+- R-123: Cara a cara y decisión de producto
+  - **Estado**: CONDICIONADA a R-120
+  - **Qué**: mismos bytes contra ts_zip y paq8px, con $/GB medido de compresión y de descompresión. Evaluar (no
+    construir antes) un enrutador hacia un motor CM clásico fuera de la prosa y el reinicio con solapamiento de
+    R-111 (palanca G)
+  - **Criterio**: tabla bpb + $/GB por compresor y veredicto de viabilidad para texto
+
+**Estado de la fase**: ABIERTA el 2026-12-03 solo como plan. Ninguna tarea empezada.
+
+---
+
 ## Bugs conocidos
 
 #### BUG-001: Mamba BPE tokenizer roundtrip fails on binary+delta data
@@ -3510,3 +3619,4 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 | 2026-11-16 | Formato renombrado AZTH -> **RDKT** (extensión `.rdkt`, magic `RDKT`; `.rdk` descartado por coincidir con ficheros de un producto comercial de simulación robótica). Solo cambian los 4 bytes del magic: RDKT empieza en v5 con el layout de AZTH v5; el codificador escribe siempre `RDKT\x05`; el decodificador sigue leyendo AZTH v2-v5 y `.azth`. Verificado: 319 unit + lint + integración con pesos reales; hash golden nuevo `be14e088…` (con el magic antiguo reproduce `b8719bf8…`); un AZTH v5 descomprime idéntico. Todos los sha256 de archivos anteriores a esta fecha se refieren al magic antiguo. Enmienda 9 de Strata (solo nombre). Documentos y notebooks históricos conservan el nombre AZTH |
 | 2026-11-16 | Fixture golden corregido (`data/test-fixtures/`, con README): `golden.rdkt` = archivo RDKT v5 de `golden-input.bin` (`--quant f32`, 33 B, sha256 `be14e088…`) y `golden.azth` = el mismo con el magic antiguo (`b8719bf8…`). El anterior era un RWKV v4 del 2026-10-29 que ningún test leía y ya no descomprimía (regenerado, no bisecado; sigue en el historial de git). Tests nuevos: `golden_fixtures_are_pinned` (sin pesos) y `golden_reference_determinism` compara la compresión fresca con el fixture y descomprime ambos. Cubre la parte de R-104 F3 «golden en el repositorio»; no hay golden de RWKV (su nivel de cuantización no está en la cabecera) |
 | 2026-11-16 | Limpieza de Kaggle y evidencias al repo. Añadidos: pesos enteros de la escalera V7 de Strata (`weights/strata/ladder3-s1204|s1205/weights-int.npz`, 2,8 MB, procedencia en `weights/MANIFEST.md`) y dos archivos de referencia escritos en Linux (`data/test-fixtures/linux-x86_64/`, enwik8 10 KB Q8 `d550671b…` y F32) con el test `linux_reference_archives_match` (gate 2b: Windows == Linux desde el byte 4, verificado). Borrados de Kaggle 8 notebooks tras comprobar código y resultados contra el repo (tabla en `notebooks/README.md`); se conserva `strata-ladder` porque su salida es la única copia de los `ckpt.pt` fuera del portátil. Modelos del especialista en logs descargados al portátil (no versionados) |
+| 2026-12-03 | Fase 21 abierta como plan (R-117 a R-123; `docs/internal/research/cost-wall-plan-2026-12-03.md`). Revisión del PDF de factorización de tokens: la única idea aplicable es factorizar la SALIDA (R-122). Diagnóstico nuevo: el host hace 15-20 pasadas de 50,280 entradas por token (dos softmax); ts_zip a 1 MB/s en RTX 4090 = $0.04-0.13/GB (terceros). Se reabre la vía 1 con otro orden; R-110 absorbida por R-119. Sin medidas nuevas: el veredicto de la Fase 20 sigue vigente |
