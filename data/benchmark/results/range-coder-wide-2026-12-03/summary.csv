@@ -1,0 +1,6 @@
+file,input_bytes,tokens,ideal_bits_f32_softmax,cdf_ideal_bits,stream32_bytes,stream64_bytes,stream_saving_pct,archive32_bytes,archive64_bytes_projected,archive_saving_pct,stream64_over_cdf_ideal_bits,loss32_bits_per_token
+enwik8-10k,10240,3611,9336.7,9315.5,1221,1165,-4.59,1241,1185,-4.51,4.5,0.125
+enwik8-100k,102400,26969,98675.9,98455.8,12717,12307,-3.22,12737,12327,-3.22,0.2,0.122
+dickens-100k,102400,28749,103323.7,103232.0,13357,12904,-3.39,13377,12924,-3.39,0.0,0.126
+facturae-39k,39384,18143,8345.4,8402.1,1204,1051,-12.71,1224,1071,-12.50,5.9,0.068
+apache-50k,51200,18209,8350.7,8426.5,1253,1054,-15.88,1273,1074,-15.63,5.5,0.088

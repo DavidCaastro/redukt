@@ -97,9 +97,18 @@ run, word and segment models buy nothing on any of 5 files. Top-K logits with a 
 K=1024 +0.8..+1.6 %, K=256 +2.6..+7.9 %. **Finding (-> R-124, proposed): the range coder loses 0.07-0.12 bits per
 token** (`u32` range in [2^24, 2^32) against a 2^24 CDF total): archives are +3.3..+3.6 % over the ideal length on
 prose and **+17..+22 % on facturae and apache**; a 64-bit range would recover it at zero compute, but it changes
-the coded stream (format decision). Still open in R-117: host split on the T4, two-level head (needs GPU
-training). Tools: `compress` / `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F
-[--bytes N]` scores full / backbone-only / leave-one-out / top-K in one backbone pass (evaluation only).
+the coded stream (format decision). **R-124 evidence, MEASURED 2026-12-03**
+(`docs/internal/research/fase21-r117-part2-2026-12-03.md`, `data/benchmark/results/range-coder-wide-2026-12-03/`):
+the 64-bit coder exists in `domain/coder.rs` (`WideRangeEncoder`, evaluation only, no archive uses it) and
+`cm-ablate` codes the real stream with both coders: archive (stream + 20 B, PROJECTED) enwik8 10 KB 1,241 -> 1,185 B
+(-4.5 %), enwik8 100 KB -3.2 %, dickens 100 KB -3.4 %, facturae **-12.5 %**, apache 50 KB **-15.6 %** (less than
+the derived -15..-20 %); the 64-bit stream is within 6 bits of the CDF limit, and on logs / XML the CDF floor
+(minimum frequency 1 of 2^24 for 50,280 tokens) leaves +0.7..+0.9 %. Never quote these as product figures: R-124 is
+still PROPOSED. Still open in R-117: host split on the T4 and the two-level head — both kernels
+(`notebooks/fase21-host-split.py`, `notebooks/two-level-head.py`) were pushed to Kaggle on 2026-12-03 and stayed
+in the GPU queue; nothing measured, and the modified CUDA plugin (`REDUKT_GPU_TIMING=1`) has not been compiled yet. Tools: `compress` / `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F
+[--bytes N]` scores full / backbone-only / leave-one-out / top-K in one backbone pass and prints the real
+stream size with the 32-bit and the 64-bit coder (evaluation only).
 The metric is cost per GB (throughput per vCPU or per GPU-hour), NOT throughput per machine.
 Competitive reference (2026-11-10, `docs/internal/research/competitive-position-2026-11-10/REPORT.md`): no
 commercial neural lossless compressor exists for text/XML/logs (the category is empty for cost reasons, CIDR 2026
@@ -433,7 +442,7 @@ Aggregate gain ~9x per machine over the 34 tok/s start, but per-vCPU efficiency 
 See "Commercial Target". Next lever: host pipeline of the plugin lockstep (R-110), then GPU batch kernels.
 The idle re-measurement (12 files = 75,398 tokens; 32 files = 198,844 tokens) and an independent review confirmed the BPB
 gates exactly and batch-vs-single identity (N=1,2,3, both directions). `redukt api` has byte-for-byte parity with the CLI
-(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-11-16: 319 unit + 3 lint + 6 integration; before, 2026-11-14): 318 unit + 3 lint +
+(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-03: 324 unit + 3 lint + 6 integration; 2026-11-16: 319 unit; before, 2026-11-14): 318 unit + 3 lint +
 5 integration (+ 6 / 15 ignored; all ignored integration tests pass with real weights, 07-legacy-fixes §11).
 Status: R-098/R-099/R-100 done; R-102 GCP verified locally in a container (not deployed on real GCP); R-103 CUDA FFI v2
 validated on Kaggle T4 (3a2e8be: roundtrip, BPB == CPU, batch 1,117 tok/s, ~2% of the state-bandwidth

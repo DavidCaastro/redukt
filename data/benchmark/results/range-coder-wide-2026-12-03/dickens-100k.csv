@@ -1,0 +1,17 @@
+file,bytes,tokens,variant,bits,bpb,delta_pct_vs_full
+data/benchmark/silesia/dickens,102400,28749,full,103323.7,1.0090,+0.00
+data/benchmark/silesia/dickens,102400,28749,backbone-only,103947.7,1.0151,+0.60
+data/benchmark/silesia/dickens,102400,28749,no-ngram,103346.2,1.0092,+0.02
+data/benchmark/silesia/dickens,102400,28749,no-bias,103616.3,1.0119,+0.28
+data/benchmark/silesia/dickens,102400,28749,no-match,103379.3,1.0096,+0.05
+data/benchmark/silesia/dickens,102400,28749,no-run,103280.2,1.0086,-0.04
+data/benchmark/silesia/dickens,102400,28749,no-word,103321.1,1.0090,-0.00
+data/benchmark/silesia/dickens,102400,28749,no-segment,103340.2,1.0092,+0.02
+data/benchmark/silesia/dickens,102400,28749,full-top64,118557.3,1.1578,+14.74
+data/benchmark/silesia/dickens,102400,28749,full-top256,109040.0,1.0648,+5.53
+data/benchmark/silesia/dickens,102400,28749,full-top1024,104591.3,1.0214,+1.23
+data/benchmark/silesia/dickens,102400,28749,full-top4096,103519.1,1.0109,+0.19
+data/benchmark/silesia/dickens,102400,28749,backbone-only-top256,109716.5,1.0715,+6.19
+data/benchmark/silesia/dickens,102400,28749,coder-cdf-ideal,103232.0,1.0081,-0.09
+data/benchmark/silesia/dickens,102400,28749,coder-legacy-u32-stream,106856.0,1.0435,+3.42
+data/benchmark/silesia/dickens,102400,28749,coder-wide-u64-stream,103232.0,1.0081,-0.09
