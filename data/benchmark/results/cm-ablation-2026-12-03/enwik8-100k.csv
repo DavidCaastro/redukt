@@ -1,0 +1,14 @@
+file,bytes,tokens,variant,bits,bpb,delta_pct_vs_full
+data/benchmark/enwik8,102400,26969,full,98675.9,0.9636,+0.00
+data/benchmark/enwik8,102400,26969,backbone-only,100167.0,0.9782,+1.51
+data/benchmark/enwik8,102400,26969,no-ngram,98743.7,0.9643,+0.07
+data/benchmark/enwik8,102400,26969,no-bias,99096.9,0.9677,+0.43
+data/benchmark/enwik8,102400,26969,no-match,98943.5,0.9662,+0.27
+data/benchmark/enwik8,102400,26969,no-run,98655.9,0.9634,-0.02
+data/benchmark/enwik8,102400,26969,no-word,98675.9,0.9636,-0.00
+data/benchmark/enwik8,102400,26969,no-segment,98713.1,0.9640,+0.04
+data/benchmark/enwik8,102400,26969,full-top64,113991.6,1.1132,+15.52
+data/benchmark/enwik8,102400,26969,full-top256,104410.9,1.0196,+5.81
+data/benchmark/enwik8,102400,26969,full-top1024,100030.2,0.9769,+1.37
+data/benchmark/enwik8,102400,26969,full-top4096,98763.3,0.9645,+0.09
+data/benchmark/enwik8,102400,26969,backbone-only-top256,105938.9,1.0346,+7.36

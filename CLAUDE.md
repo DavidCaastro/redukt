@@ -87,6 +87,19 @@ if <= +5 % bpb) -> R-123 head-to-head with ts_zip and paq8px. Only R-117 is unco
 tok/s stay flat with N after R-119, the phase stops. Text only (E2 holds outside prose); the Fase 20 verdict
 stands until these gates are measured, and market size is not addressed (net ~$0.10-0.18/GB of text over 7 years
 at $0.15/GB).
+**R-117 local baseline, MEASURED 2026-12-03** (`docs/internal/research/fase21-baseline-2026-12-03.md`,
+`data/benchmark/results/cm-ablation-2026-12-03/`; i5-1235U thermally limited, Mamba-130M Q8, ideal code lengths
+for the ablation): host thread time per token-stream 1.57 ms (1 stream) / 2.93 ms (12 streams); the two full
+softmaxes (`cdf` + `softmax`) are 64-77 % of it, the range coder 0.05 %. **On the CPU tier the host is not the
+wall**: Phase A is 6.6-9.9 % of lockstep wall-clock, so host work only pays on the GPU tier. CM value: prose
++0.6..+1.5 % without it (nothing at 10 KB), apache +8.2 % (ngram), facturae **+76.7 %** (match model alone +44 %);
+run, word and segment models buy nothing on any of 5 files. Top-K logits with a flat tail: K=4096 <= +0.5 %,
+K=1024 +0.8..+1.6 %, K=256 +2.6..+7.9 %. **Finding (-> R-124, proposed): the range coder loses 0.07-0.12 bits per
+token** (`u32` range in [2^24, 2^32) against a 2^24 CDF total): archives are +3.3..+3.6 % over the ideal length on
+prose and **+17..+22 % on facturae and apache**; a 64-bit range would recover it at zero compute, but it changes
+the coded stream (format decision). Still open in R-117: host split on the T4, two-level head (needs GPU
+training). Tools: `compress` / `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F
+[--bytes N]` scores full / backbone-only / leave-one-out / top-K in one backbone pass (evaluation only).
 The metric is cost per GB (throughput per vCPU or per GPU-hour), NOT throughput per machine.
 Competitive reference (2026-11-10, `docs/internal/research/competitive-position-2026-11-10/REPORT.md`): no
 commercial neural lossless compressor exists for text/XML/logs (the category is empty for cost reasons, CIDR 2026

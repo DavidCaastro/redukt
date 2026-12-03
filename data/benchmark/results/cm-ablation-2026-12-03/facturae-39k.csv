@@ -1,0 +1,14 @@
+file,bytes,tokens,variant,bits,bpb,delta_pct_vs_full
+data/benchmark/industry/facturae-batch.xml,39384,18143,full,8345.4,0.2119,+0.00
+data/benchmark/industry/facturae-batch.xml,39384,18143,backbone-only,14748.3,0.3745,+76.72
+data/benchmark/industry/facturae-batch.xml,39384,18143,no-ngram,8397.2,0.2132,+0.62
+data/benchmark/industry/facturae-batch.xml,39384,18143,no-bias,8583.1,0.2179,+2.85
+data/benchmark/industry/facturae-batch.xml,39384,18143,no-match,12038.6,0.3057,+44.25
+data/benchmark/industry/facturae-batch.xml,39384,18143,no-run,8324.4,0.2114,-0.25
+data/benchmark/industry/facturae-batch.xml,39384,18143,no-word,8340.1,0.2118,-0.06
+data/benchmark/industry/facturae-batch.xml,39384,18143,no-segment,8340.1,0.2118,-0.06
+data/benchmark/industry/facturae-batch.xml,39384,18143,full-top64,10039.3,0.2549,+20.30
+data/benchmark/industry/facturae-batch.xml,39384,18143,full-top256,9003.9,0.2286,+7.89
+data/benchmark/industry/facturae-batch.xml,39384,18143,full-top1024,8476.9,0.2152,+1.58
+data/benchmark/industry/facturae-batch.xml,39384,18143,full-top4096,8347.7,0.2120,+0.03
+data/benchmark/industry/facturae-batch.xml,39384,18143,backbone-only-top256,15409.2,0.3913,+84.64

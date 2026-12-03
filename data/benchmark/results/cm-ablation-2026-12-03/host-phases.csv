@@ -1,0 +1,6 @@
+run,direction,streams,files,tokens,lockstep_s,phase_a_wall_s,forward_wall_s,agg_tok_s,biases_ms,combine_ms,cdf_ms,coder_ms,softmax_ms,update_ms,host_total_ms
+enwik8-30k,compress,1,1,8646,138.8,13.7,124.3,62.3,0.189,0.088,0.677,0.001,0.527,0.092,1.574
+enwik8-30k,decompress,1,1,8646,133.6,13.8,119.8,64.7,0.171,0.076,0.688,0.001,0.565,0.084,1.584
+facturae+apache+dickens,compress,3,3,65101,,53.2,498.2,,0.218,0.111,0.721,0.000,0.543,0.140,1.733
+enwik8 12x10k,compress,12,12,36468,230.2,15.3,207.6,158.4,0.502,0.310,1.087,0.001,0.780,0.247,2.927
+enwik8 12x10k,decompress,12,12,36468,224.0,15.1,208.8,162.8,0.501,0.308,1.053,0.001,0.787,0.250,2.901

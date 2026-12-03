@@ -1,0 +1,14 @@
+file,bytes,tokens,variant,bits,bpb,delta_pct_vs_full
+data/benchmark/industry/apache-access.log,51200,18209,full,8350.7,0.1631,+0.00
+data/benchmark/industry/apache-access.log,51200,18209,backbone-only,9035.5,0.1765,+8.20
+data/benchmark/industry/apache-access.log,51200,18209,no-ngram,8563.0,0.1672,+2.54
+data/benchmark/industry/apache-access.log,51200,18209,no-bias,8423.6,0.1645,+0.87
+data/benchmark/industry/apache-access.log,51200,18209,no-match,8370.6,0.1635,+0.24
+data/benchmark/industry/apache-access.log,51200,18209,no-run,8350.7,0.1631,-0.00
+data/benchmark/industry/apache-access.log,51200,18209,no-word,8350.7,0.1631,+0.00
+data/benchmark/industry/apache-access.log,51200,18209,no-segment,8359.0,0.1633,+0.10
+data/benchmark/industry/apache-access.log,51200,18209,full-top64,9042.1,0.1766,+8.28
+data/benchmark/industry/apache-access.log,51200,18209,full-top256,8564.8,0.1673,+2.56
+data/benchmark/industry/apache-access.log,51200,18209,full-top1024,8420.4,0.1645,+0.83
+data/benchmark/industry/apache-access.log,51200,18209,full-top4096,8389.3,0.1639,+0.46
+data/benchmark/industry/apache-access.log,51200,18209,backbone-only-top256,9247.8,0.1806,+10.74

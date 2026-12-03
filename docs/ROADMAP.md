@@ -21,7 +21,8 @@ condicionada a medida.
 
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
-| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PENDIENTE (siguiente) |
+| 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | PARCIAL (2026-12-03): parte local medida (`fase21-baseline-2026-12-03.md`); faltan el reparto en T4 y la cabeza de dos niveles |
+| — | R-124 — codificador de rango ancho (hallazgo de R-117) | -3 % de bytes en prosa y -15..-20 % en logs y XML a coste de cómputo cero | PROPUESTA (cambia el flujo codificado: decisión de formato) |
 | 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | CONDICIONADA a R-117 |
 | 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | CONDICIONADA a R-117 |
 | 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
@@ -3199,22 +3200,44 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 > **Regla de parada**: R-119 sin escalado con N -> la fase se detiene.
 
 - R-117: Medir antes de construir
-  - **Estado**: PENDIENTE (siguiente; única etapa que no depende de otra)
+  - **Estado**: PARCIAL (2026-12-03) — parte local MEDIDA, informe y línea base en
+    `docs/internal/research/fase21-baseline-2026-12-03.md`, datos en
+    `data/benchmark/results/cm-ablation-2026-12-03/`. Pendiente: reparto de host en T4 y cabeza de dos niveles
+  - **Resultado (portátil i5-1235U limitado térmicamente; Mamba-130M Q8)**:
+    - Host por token-stream (tiempo de hilo): 1.57 ms con 1 stream, 2.93 ms con 12. **Los dos softmax son el
+      64-77 %** (`cdf` 0.68 ms + `softmax` 0.53 ms con 1 stream); buffers del CM + mezcla + actualización 23-36 %;
+      el codificador de rango 0.05 %. Comprimir y descomprimir cuestan lo mismo
+    - **En el tier CPU el host NO es el muro**: la fase A es el 6.6-9.9 % del reloj del lockstep (el forward es
+      el 90 %). R-118 solo paga en el tier GPU
+    - Aporte del CM (longitud ideal): prosa +0.6..+1.5 % sin CM (nada en 10 KB); facturae **+76.7 %** (el modelo
+      de coincidencias solo: +44.3 %); apache +8.2 % (ngram +2.5 %). **Run, word y segment no aportan nada medible
+      en ninguno de los cinco ficheros** (-0.25..+0.10 %): salen de cualquier perfil rápido
+    - Top-K con cola plana: K=4096 +0.03..+0.46 %; K=1024 +0.8..+1.6 %; K=256 +2.6..+7.9 %; K=64 +8..+20 %.
+      Un pipeline de host sobre 1024-4096 entradas es viable sin entrenar (12-49x menos entradas)
+    - **Hallazgo fuera del plan**: el archivo real pesa +3.3..+3.6 % (prosa) y **+17..+22 %** (facturae, apache)
+      sobre la longitud ideal; 0.07-0.12 bits por token perdidos en el codificador de rango (-> R-124)
+  - **Herramientas añadidas**: temporizadores por subfase en el lockstep (línea "host phases" de
+    `compress` / `decompress --input-dir`) y el comando `redukt cm-ablate` (solo evaluación)
   - **Prioridad**: P0 — decide todas las demás
   - **Subtareas**:
-    - [ ] Instrumentar el lockstep del plugin: copia de logits / `compute_biases` + `combine_into` / CDF /
-          segundo softmax + `update` / coder, en ms por token-stream (T4 + 4 vCPU, N=12 y N=128)
-    - [ ] Ablación del CM sobre Mamba-130M: bpb sin cada componente (ngram, match, run, word, segment, bias,
-          mixer) en enwik8 100 KB, dickens y un fichero de industria
-    - [ ] Offline (PyTorch, T4): pérdida de bpb de top-k + escape (k = 64, 256, 1024) y de una cabeza de dos
-          niveles destilada sobre el backbone congelado
+    - [x] Instrumentar el lockstep: biases / combine / CDF / coder / softmax / update en ms por token-stream
+          (hecho y medido en CPU con N=1, 3 y 12)
+    - [ ] Repetir la medida en T4 + 4 vCPU con N=12 y N=128 (incluye la copia de logits del plugin)
+    - [x] Ablación del CM sobre Mamba-130M: sin cada componente (ngram, bias, match, run, word, segment) y
+          backbone solo, en enwik8 10 KB y 100 KB, dickens 100 KB, facturae 39 KB y apache 50 KB
+    - [x] Pérdida de top-K + masa de escape con cola plana (K = 64, 256, 1024, 4096), en Rust sobre el pipeline
+          completo
+    - [ ] Offline (PyTorch, T4): cabeza de dos niveles destilada sobre el backbone congelado
+    - [ ] Repetir los tiempos de host con la máquina fría
   - **Criterios de aceptación**:
     - Tabla ms por fase que sume los ~0.85 ms medidos en run-e-batch
     - Decisión por componente del CM: se queda si aporta >= 1-2 % de bpb
     - Pérdida de bpb de top-k y de la cabeza de dos niveles con su intervalo
 
 - R-118: Host sin trabajo duplicado (palanca A)
-  - **Estado**: CONDICIONADA a R-117
+  - **Estado**: CONDICIONADA a R-117 — acotada por R-117: en CPU vale como mucho un 7-10 % de reloj; unir los dos
+    softmax cambia el flujo codificado (uno es f64 y alimenta la CDF, el otro f32 y alimenta el CM), así que la
+    parte con salida idéntica se limita a reutilizar buffers y vectorizar la exponencial
   - **Qué**: una sola exponencial por token (la CDF y la actualización del CM comparten las probabilidades) y
     sin asignaciones por token en `cdf_from_logits`
   - **Criterio**: mismo sha256 en los ficheros de referencia (F32 y Q8), batch == single, tok/s de host medidos
@@ -3256,7 +3279,24 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     R-111 (palanca G)
   - **Criterio**: tabla bpb + $/GB por compresor y veredicto de viabilidad para texto
 
-**Estado de la fase**: ABIERTA el 2026-12-03 solo como plan. Ninguna tarea empezada.
+- R-124: Codificador de rango ancho (hallazgo de R-117)
+  - **Estado**: PROPUESTA (2026-12-03) — cambia el flujo codificado, requiere decisión de formato
+  - **Evidencia (MEDIDA)**: bits de archivo frente a longitud ideal del mismo pipeline: enwik8 100 KB +3.26 %,
+    dickens 100 KB +3.57 %, facturae 39 KB +17.33 %, apache 50 KB +21.95 %; descontados los 19 B de cabecera y
+    CRC quedan 0.07-0.12 bits por token (`coder-overhead.csv`)
+  - **Causa (lectura de `src/domain/coder.rs`)**: rango `u32` en [2^24, 2^32) con total de CDF 2^24, de modo que
+    `range / total` es un entero entre 1 y 255 y la división descarta hasta la mitad del rango; con tokens de
+    probabilidad cercana a 1 el rango apenas se reduce y la pérdida se repite token a token. Es la "eficiencia del
+    coder 94.5 %" ya registrada, ahora explicada
+  - **Qué**: rango de 64 bits con la misma CDF de 2^24 (pérdida < 2^-24 por símbolo). El coder actual se conserva
+    para decodificar AZTH v2-v5 y RDKT v5. Enmienda a `docs/api/FORMAT-SPEC.md`, goldens y fixtures nuevos
+  - **Ganancia esperada (DERIVADA, sin construir)**: -3 % de bytes en prosa, -15..-20 % en logs y facturas, sin
+    coste de cómputo. Es una palanca de ratio (valor), no de coste
+  - **Criterio**: sobrecoste del archivo sobre la longitud ideal <= 0.5 % + cabecera en los cuatro ficheros;
+    roundtrip + CRC; batch == single; Windows == Linux; los archivos antiguos siguen decodificando
+
+**Estado de la fase**: ABIERTA el 2026-12-03. R-117 PARCIAL (parte local medida el mismo día); R-124 propuesta a
+raíz de sus medidas; el resto sin empezar.
 
 ---
 
@@ -3620,3 +3660,4 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 | 2026-11-16 | Fixture golden corregido (`data/test-fixtures/`, con README): `golden.rdkt` = archivo RDKT v5 de `golden-input.bin` (`--quant f32`, 33 B, sha256 `be14e088…`) y `golden.azth` = el mismo con el magic antiguo (`b8719bf8…`). El anterior era un RWKV v4 del 2026-10-29 que ningún test leía y ya no descomprimía (regenerado, no bisecado; sigue en el historial de git). Tests nuevos: `golden_fixtures_are_pinned` (sin pesos) y `golden_reference_determinism` compara la compresión fresca con el fixture y descomprime ambos. Cubre la parte de R-104 F3 «golden en el repositorio»; no hay golden de RWKV (su nivel de cuantización no está en la cabecera) |
 | 2026-11-16 | Limpieza de Kaggle y evidencias al repo. Añadidos: pesos enteros de la escalera V7 de Strata (`weights/strata/ladder3-s1204|s1205/weights-int.npz`, 2,8 MB, procedencia en `weights/MANIFEST.md`) y dos archivos de referencia escritos en Linux (`data/test-fixtures/linux-x86_64/`, enwik8 10 KB Q8 `d550671b…` y F32) con el test `linux_reference_archives_match` (gate 2b: Windows == Linux desde el byte 4, verificado). Borrados de Kaggle 8 notebooks tras comprobar código y resultados contra el repo (tabla en `notebooks/README.md`); se conserva `strata-ladder` porque su salida es la única copia de los `ckpt.pt` fuera del portátil. Modelos del especialista en logs descargados al portátil (no versionados) |
 | 2026-12-03 | Fase 21 abierta como plan (R-117 a R-123; `docs/internal/research/cost-wall-plan-2026-12-03.md`). Revisión del PDF de factorización de tokens: la única idea aplicable es factorizar la SALIDA (R-122). Diagnóstico nuevo: el host hace 15-20 pasadas de 50,280 entradas por token (dos softmax); ts_zip a 1 MB/s en RTX 4090 = $0.04-0.13/GB (terceros). Se reabre la vía 1 con otro orden; R-110 absorbida por R-119. Sin medidas nuevas: el veredicto de la Fase 20 sigue vigente |
+| 2026-12-03 | R-117 parte local (`docs/internal/research/fase21-baseline-2026-12-03.md`, `data/benchmark/results/cm-ablation-2026-12-03/`): host 1.57 ms por token-stream (hilo), los dos softmax 64-77 %; en CPU la fase A es solo el 6.6-9.9 % del reloj; el CM vale 0.6-1.5 % en prosa, 8 % en apache y 77 % en facturae (match 44 %); run / word / segment no aportan; top-K 1024-4096 cuesta <= 1.6 % con cola plana. Hallazgo: el codificador de rango pierde 0.07-0.12 bits por token (+3.3..+3.6 % en prosa, +17..+22 % en facturae y apache) -> R-124 propuesta. Añadidos: temporizadores de subfase en el lockstep y comando `cm-ablate`. 319 unit + 3 lint + 6 integración; sha256 idéntico con y sin temporizadores |

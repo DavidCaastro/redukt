@@ -73,7 +73,12 @@ struct Work {
     ensemble: Vec<f32>,
     probs: Vec<f32>,
     active: Option<Active>,
+    /// Thread-seconds this slot spent in each sub-phase of Phase A (`HOST_PHASES`).
+    host: [f64; 6],
 }
+
+/// Sub-phases of Phase A (R-117), in the order `code_step` runs them.
+pub const HOST_PHASES: [&str; 6] = ["biases", "combine", "cdf", "coder", "softmax", "update"];
 
 /// An admitted file in flight.
 struct Active {
@@ -141,6 +146,8 @@ pub struct RunStats {
     /// Seconds spent in Phase A (CM + coder) and Phase B (backbone forward).
     pub code_secs: f64,
     pub forward_secs: f64,
+    /// Thread-seconds per sub-phase of Phase A, summed over streams (`HOST_PHASES`).
+    pub host_secs: [f64; 6],
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -172,9 +179,11 @@ pub fn run_lockstep<M: Backbone, T: BackendTokenizer>(
     let mut scratches: Vec<M::Scratch> = (0..slots).map(|_| model.create_scratch()).collect();
     let mut works: Vec<Work> = (0..slots).map(|_| Work {
         name: String::new(), logits: vec![0.0; v], ensemble: vec![0.0; v], probs: vec![0.0; v], active: None,
+        host: [0.0; 6],
     }).collect();
     let mut exhausted = false;
-    let mut stats = RunStats { steps: 0, tokens: 0, secs: 0.0, files: 0, code_secs: 0.0, forward_secs: 0.0 };
+    let mut stats = RunStats { steps: 0, tokens: 0, secs: 0.0, files: 0, code_secs: 0.0, forward_secs: 0.0,
+        host_secs: [0.0; 6] };
     let t0 = Instant::now();
     let mut last_report = Instant::now();
 
@@ -261,6 +270,11 @@ pub fn run_lockstep<M: Backbone, T: BackendTokenizer>(
     }
     eprintln!();
     stats.secs = t0.elapsed().as_secs_f64();
+    for w in &works {
+        for (total, part) in stats.host_secs.iter_mut().zip(w.host.iter()) {
+            *total += part;
+        }
+    }
     Ok(stats)
 }
 
@@ -292,10 +306,26 @@ fn admit(w: &mut Work, adm: Admission, v: usize) {
     w.active = Some(Active { cm, pos: 0, next_token: 0, done: false, error: None, started, io });
 }
 
+/// Add the time since `*t` to `slot` and restart the lap (R-117 host sub-phase timers).
+fn lap(t: &mut Instant, slot: &mut f64) {
+    let now = Instant::now();
+    *slot += now.duration_since(*t).as_secs_f64();
+    *t = now;
+}
+
+/// One line with the thread-milliseconds per token-stream of every Phase A sub-phase.
+fn host_phase_line(host: &[f64; 6], tokens: usize) -> String {
+    let per_token = |secs: f64| secs * 1e3 / tokens.max(1) as f64;
+    let parts: Vec<String> = HOST_PHASES.iter().zip(host.iter())
+        .map(|(name, &secs)| format!("{} {:.3}", name, per_token(secs))).collect();
+    format!("{} = {:.3} ms per token-stream (thread time)", parts.join(", "), per_token(host.iter().sum()))
+}
+
 /// Phase A for one stream: code the token at `pos` with the logits of the
 /// previous forward, then advance the CM — exactly the single-file sequence.
 fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
-    let Work { logits, ensemble, probs, active, .. } = w;
+    let Work { logits, ensemble, probs, active, host, .. } = w;
+    let mut t = Instant::now();
     let a = match active.as_mut() {
         Some(a) => a,
         None => return,
@@ -311,10 +341,17 @@ fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
                 enc.encode_symbol(tok, &Cdf::uniform(v));
             } else {
                 a.cm.compute_biases(None);
+                lap(&mut t, &mut host[0]);
                 a.cm.combine_into(ensemble, logits);
-                enc.encode_symbol(tok, &cdf_from_logits(ensemble));
+                lap(&mut t, &mut host[1]);
+                let cdf = cdf_from_logits(ensemble);
+                lap(&mut t, &mut host[2]);
+                enc.encode_symbol(tok, &cdf);
+                lap(&mut t, &mut host[3]);
                 softmax_into(ensemble, probs);
+                lap(&mut t, &mut host[4]);
                 a.cm.update(probs, tok);
+                lap(&mut t, &mut host[5]);
             }
             a.cm.observe(tok as u32);
             a.next_token = tok;
@@ -326,12 +363,18 @@ fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
                 dec.decode_symbol_checked(&Cdf::uniform(v), v)
             } else {
                 a.cm.compute_biases(None);
+                lap(&mut t, &mut host[0]);
                 a.cm.combine_into(ensemble, logits);
+                lap(&mut t, &mut host[1]);
                 let cdf = cdf_from_logits_with(ensemble, hdr.numeric_contract);
+                lap(&mut t, &mut host[2]);
                 let r = dec.decode_symbol_checked(&cdf, v);
+                lap(&mut t, &mut host[3]);
                 if let Ok(sym) = r {
                     softmax_into(ensemble, probs);
+                    lap(&mut t, &mut host[4]);
                     a.cm.update(probs, sym);
+                    lap(&mut t, &mut host[5]);
                 }
                 r
             };
@@ -664,6 +707,7 @@ pub fn compress_dir(
     let groups = group_by_key(keyed);
     let (mut eng_tokens, mut eng_secs) = (0usize, 0.0f64);
     let (mut code_secs, mut fwd_secs) = (0.0f64, 0.0f64);
+    let mut host_secs = [0.0f64; 6];
 
     // Pass 2: one lockstep run per model group.
     for (key, paths) in &groups {
@@ -694,10 +738,14 @@ pub fn compress_dir(
         eng_secs += st.secs;
         code_secs += st.code_secs;
         fwd_secs += st.forward_secs;
+        for (total, part) in host_secs.iter_mut().zip(st.host_secs.iter()) {
+            *total += part;
+        }
     }
     let wall = t_wall.elapsed().as_secs_f64();
     eprintln!("[compress] lockstep phases: CM+coder {:.1}s, forward {:.1}s, other {:.1}s",
         code_secs, fwd_secs, eng_secs - code_secs - fwd_secs);
+    eprintln!("[compress] host phases: {}", host_phase_line(&host_secs, eng_tokens));
     report("compress", &rows, groups.len(), wall, eng_tokens, eng_secs)
 }
 
@@ -758,6 +806,7 @@ pub fn decompress_dir(
     let groups = group_by_key(keyed);
     let (mut eng_tokens, mut eng_secs) = (0usize, 0.0f64);
     let (mut code_secs, mut fwd_secs) = (0.0f64, 0.0f64);
+    let mut host_secs = [0.0f64; 6];
 
     for (key, paths) in &groups {
         // No more streams than files: unused slots would only allocate state.
@@ -788,10 +837,14 @@ pub fn decompress_dir(
         eng_secs += st.secs;
         code_secs += st.code_secs;
         fwd_secs += st.forward_secs;
+        for (total, part) in host_secs.iter_mut().zip(st.host_secs.iter()) {
+            *total += part;
+        }
     }
     let wall = t_wall.elapsed().as_secs_f64();
     eprintln!("[decompress] lockstep phases: CM+coder {:.1}s, forward {:.1}s, other {:.1}s",
         code_secs, fwd_secs, eng_secs - code_secs - fwd_secs);
+    eprintln!("[decompress] host phases: {}", host_phase_line(&host_secs, eng_tokens));
     report("decompress", &rows, groups.len(), wall, eng_tokens, eng_secs)
 }
 

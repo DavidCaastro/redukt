@@ -8,6 +8,11 @@
 > DERIVED (arithmetic on the above), CODE (read in the source tree at commit 10575de), HYPOTHESIS (not measured).
 > Web research: generic queries only (no project or owner identifiers).
 
+> **Update, same day:** the local part of R-117 is measured — `fase21-baseline-2026-12-03.md`. It confirms the
+> two softmaxes as 64-77 % of host time, shows that on the CPU tier the host is only 7-10 % of wall-clock, that
+> top-K (1,024-4,096 entries) cuts the vocabulary-wide work without training, and finds a range-coder loss of
+> 0.07-0.12 bits per token (R-124).
+
 ## 0. Result first — weak points before anything else
 
 1. **Nothing here is measured yet.** The plan rests on one third-party existence proof (ts_zip), on reading the
