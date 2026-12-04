@@ -1922,14 +1922,53 @@ pub fn softmax_into(logits: &[f32], out: &mut [f32]) {
         for v in out.iter_mut() { *v = uniform; }
         return;
     }
+    exp_shifted_ps(logits, max_val, out);
+    // The sum keeps the element order (it is part of the coded stream through the CM update).
     let mut sum = 0.0f32;
-    for i in 0..logits.len() {
-        let e = portable_expf(logits[i] - max_val);
-        out[i] = e;
+    for &e in out.iter() {
         sum += e;
     }
     let denom = sum.max(f32::EPSILON);
     for v in out.iter_mut() { *v /= denom; }
+}
+
+/// `out[i] = portable_expf(logits[i] - max_val)` (R-118). With AVX2 it runs `fast_exp_ps`
+/// eight lanes at a time, which is bit-identical to `portable_expf` on every non-NaN input;
+/// a group holding a NaN goes through the scalar function.
+fn exp_shifted_ps(logits: &[f32], max_val: f32, out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if !no_simd_override() && is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 was detected at run time.
+            unsafe { exp_shifted_ps_avx2(logits, max_val, out) };
+            return;
+        }
+    }
+    for (o, &l) in out.iter_mut().zip(logits) {
+        *o = portable_expf(l - max_val);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn exp_shifted_ps_avx2(logits: &[f32], max_val: f32, out: &mut [f32]) {
+    let n = logits.len().min(out.len());
+    let vmax = _mm256_set1_ps(max_val);
+    let mut i = 0;
+    while i + 8 <= n {
+        let x = _mm256_sub_ps(_mm256_loadu_ps(logits.as_ptr().add(i)), vmax);
+        if _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_UNORD_Q>(x, x)) != 0 {
+            for j in i..i + 8 {
+                out[j] = portable_expf(logits[j] - max_val);
+            }
+        } else {
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), fast_exp_ps(x));
+        }
+        i += 8;
+    }
+    for j in i..n {
+        out[j] = portable_expf(logits[j] - max_val);
+    }
 }
 
 /// Compute entropy H = -sum(p * ln(p)) from logits (in nats).
@@ -3189,6 +3228,27 @@ mod tests {
             let mut avx2 = vec![f32::NAN; rows];
             unsafe { q4_mat_vec_mul_avx2_into(&mut avx2, &mat, &v_q, v_scale) };
             assert_same_bits(&scalar, &avx2, &format!("q4 {}x{}", rows, cols));
+        }
+    }
+
+    /// R-118: the slice exponential of `softmax_into` equals `portable_expf` bit for bit.
+    #[test]
+    fn exp_shifted_ps_matches_scalar_bits() {
+        let mut logits: Vec<f32> = (0..20_011).map(|i| ((i * 7919) % 200_003) as f32 * -1e-3).collect();
+        let specials = [0.0f32, -0.0, f32::NEG_INFINITY, f32::INFINITY, f32::NAN, -87.3, -87.4, -88.0, -200.0,
+            88.3, 88.4, 100.0, 1e-30, -1e-30, f32::MAX, f32::MIN, 0.5, -0.5, 1.5, 2.5, -1.5, -2.5];
+        for (k, &v) in specials.iter().enumerate() {
+            logits[k * 811 + 5] = v;
+        }
+        for &max in &[0.0f32, 3.25, -7.0] {
+            for len in [logits.len(), 17, 8, 7, 0] {
+                let mut out = vec![0.0f32; len];
+                exp_shifted_ps(&logits[..len], max, &mut out);
+                for (i, &o) in out.iter().enumerate() {
+                    let want = portable_expf(logits[i] - max);
+                    assert_eq!(o.to_bits(), want.to_bits(), "i={} x={:e} max={}", i, logits[i], max);
+                }
+            }
         }
     }
 }

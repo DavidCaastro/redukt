@@ -816,18 +816,22 @@ pub fn cdf_from_logits_with(logits: &[f32], contract: NumericContract, coder: Co
 /// `cdf_from_logits_with` for an explicit CDF total (the format only uses `CoderKind::cdf_total`;
 /// `cm-ablate` sweeps other totals).
 pub fn cdf_from_logits_total(logits: &[f32], contract: NumericContract, total: u32) -> Cdf {
-    let n = logits.len();
+    thread_local! {
+        /// Exponentials of one prediction step; reused by every call on the thread (R-118).
+        static EXPS: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) };
+    }
     let max_l = logits.iter().copied().fold(f64::NEG_INFINITY, |a, b| a.max(b as f64));
-    let mut probs = Vec::with_capacity(n);
+    let mut exps = EXPS.with(|c| c.take());
+    exps.resize(logits.len(), 0.0);
+    contract.exp_shifted_into(logits, max_l, &mut exps);
+    // The sum keeps the element order: it is part of the coded stream.
     let mut sum = 0.0f64;
-    for &l in logits {
-        let e = contract.exp((l as f64) - max_l);
-        probs.push(e);
+    for &e in exps.iter() {
         sum += e;
     }
-    let inv_sum = 1.0 / sum;
-    let probs_f32: Vec<f32> = probs.iter().map(|&p| (p * inv_sum) as f32).collect();
-    Cdf::from_probs_total(&probs_f32, total)
+    let cdf = Cdf::from_exps_total(&exps, sum, total);
+    EXPS.with(|c| c.set(exps));
+    cdf
 }
 
 /// Decode a symbol with bounds checking, returning AzResult.
@@ -3388,5 +3392,72 @@ mod tests {
         assert_eq!(out, tokens);
         let restored: Vec<u8> = out.iter().map(|&t| t as u8).collect();
         assert_eq!(Some(crc32::crc32(&restored)), crc);
+    }
+
+    /// R-118 micro-benchmark of the host probability kernels on one 50,280-entry step
+    /// (`cargo test --release host_kernel_timing -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn host_kernel_timing() {
+        use std::time::Instant;
+        let n = 50_280;
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let logits: Vec<f32> = (0..n).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            -25.0 * ((seed >> 11) as f64 / (1u64 << 53) as f64) as f32
+        }).collect();
+        let reps = 400;
+        let per = |t: Instant| t.elapsed().as_secs_f64() * 1e3 / reps as f64;
+        let mut sink = 0u64;
+        let t = Instant::now();
+        for _ in 0..reps {
+            let m = logits.iter().copied().fold(f64::NEG_INFINITY, |a, b| a.max(b as f64));
+            sink = sink.wrapping_add(m.to_bits());
+        }
+        eprintln!("max fold f64      {:.4} ms", per(t));
+        let mut exps = vec![0.0f64; n];
+        let t = Instant::now();
+        for _ in 0..reps {
+            NumericContract::FmathV1.exp_shifted_into(&logits, 0.0, &mut exps);
+        }
+        eprintln!("exp f64 slice     {:.4} ms", per(t));
+        let t = Instant::now();
+        for _ in 0..reps {
+            for (o, &l) in exps.iter_mut().zip(&logits) {
+                *o = NumericContract::FmathV1.exp(l as f64);
+            }
+        }
+        eprintln!("exp f64 scalar    {:.4} ms", per(t));
+        let t = Instant::now();
+        let mut sum = 0.0f64;
+        for _ in 0..reps {
+            sum = 0.0;
+            for &e in exps.iter() {
+                sum += e;
+            }
+            sink = sink.wrapping_add(sum.to_bits());
+        }
+        eprintln!("sum f64           {:.4} ms", per(t));
+        let t = Instant::now();
+        for _ in 0..reps {
+            let cdf = Cdf::from_exps_total(&exps, sum, CoderKind::CURRENT.cdf_total());
+            sink = sink.wrapping_add(cdf.range(7).1 as u64);
+        }
+        eprintln!("from_exps_total   {:.4} ms", per(t));
+        let t = Instant::now();
+        for _ in 0..reps {
+            let cdf = cdf_from_logits(&logits);
+            sink = sink.wrapping_add(cdf.range(7).1 as u64);
+        }
+        eprintln!("cdf_from_logits   {:.4} ms", per(t));
+        let mut probs = vec![0.0f32; n];
+        let t = Instant::now();
+        for _ in 0..reps {
+            softmax_into(&logits, &mut probs);
+        }
+        eprintln!("softmax_into      {:.4} ms", per(t));
+        eprintln!("sink {}", sink);
     }
 }

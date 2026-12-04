@@ -72,6 +72,20 @@ pub struct Cdf {
     pub total: u32,
 }
 
+thread_local! {
+    /// The buffer of the last CDF dropped on this thread (R-118): the product builds one CDF
+    /// per token, and a fresh 200 KB allocation each time costs more than filling it.
+    static CDF_POOL: std::cell::Cell<Vec<u32>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+impl Drop for Cdf {
+    fn drop(&mut self) {
+        let buf = std::mem::take(&mut self.cdf);
+        // `try_with`: a CDF dropped while the thread is shutting down just frees its buffer.
+        let _ = CDF_POOL.try_with(|c| c.set(buf));
+    }
+}
+
 impl Cdf {
     /// Build CDF from probability distribution.
     /// Every symbol gets minimum frequency 1. Total = 2^24 (the 32-bit coder's CDF).
@@ -80,7 +94,9 @@ impl Cdf {
         Self::from_probs_total(probs, TOP)
     }
 
-    /// `from_probs` with an explicit total (`CoderKind::cdf_total`, at most 2^31).
+    /// `from_probs` with an explicit total (`CoderKind::cdf_total`, at most 2^31). The product
+    /// builds the same CDF with `from_exps_total`; this is the reference it is tested against.
+    #[cfg(test)]
     pub fn from_probs_total(probs: &[f32], total: u32) -> Self {
         let n = probs.len();
         let min_alloc = n as u64;
@@ -120,6 +136,61 @@ impl Cdf {
         Cdf { cdf, total }
     }
 
+    /// The coding CDF straight from the unnormalized exponentials of the logits and their
+    /// sum (R-118). Same arithmetic, in the same order, as normalizing to `f32`
+    /// probabilities and calling `from_probs_total` (tested bit for bit), without the
+    /// intermediate vectors and with the quantization pass in AVX2 when available.
+    pub fn from_exps_total(exps: &[f64], sum: f64, total: u32) -> Self {
+        let n = exps.len();
+        assert!((total as u64) > n as u64, "vocab {} exceeds CDF total {}", n, total);
+        let remaining = total as u64 - n as u64;
+        let inv_sum = 1.0 / sum;
+        // Sequential on purpose: the order of this sum is part of the coded stream.
+        let mut sum_p = 0.0f64;
+        for &e in exps {
+            sum_p += ((e * inv_sum) as f32) as f64;
+        }
+        let inv = if sum_p > 0.0 { 1.0 / sum_p } else { 0.0 };
+        let rem_f = remaining as f64;
+
+        // cdf[i + 1] first holds the frequency of symbol i, then the running total.
+        let mut cdf = CDF_POOL.with(|c| c.take());
+        cdf.clear();
+        cdf.resize(n + 1, 0);
+        let mut done = 0;
+        #[cfg(target_arch = "x86_64")]
+        {
+            // Finite positive sums mean every product below is finite and below 2^31.
+            let finite = sum.is_finite() && sum > 0.0 && sum_p.is_finite() && sum_p > 0.0;
+            if finite && total <= (1 << 30) && crate::domain::gemv::simd_avx2() {
+                // SAFETY: AVX2 was detected at run time by `simd_avx2`.
+                done = unsafe { freqs_avx2(exps, inv_sum, inv, rem_f, &mut cdf[1..]) };
+            }
+        }
+        for i in done..n {
+            let p = (exps[i] * inv_sum) as f32;
+            let extra = (p as f64 * inv * rem_f + 0.5) as u64;
+            cdf[i + 1] = 1u32.wrapping_add(extra as u32);
+        }
+        // Rounding error goes to the last of the highest-frequency symbols (`max_by_key`).
+        let freqs = &mut cdf[1..];
+        let used: u64 = freqs.iter().map(|&f| f as u64).sum();
+        let diff = total as i64 - used as i64;
+        if diff != 0 {
+            let max_f = freqs.iter().copied().max().unwrap_or(0);
+            if let Some(max_i) = freqs.iter().rposition(|&f| f == max_f) {
+                freqs[max_i] = (freqs[max_i] as i64 + diff) as u32;
+            }
+        }
+        let mut cum = 0u32;
+        for f in freqs.iter_mut() {
+            cum = cum.wrapping_add(*f);
+            *f = cum;
+        }
+        debug_assert_eq!(cum, total);
+        Cdf { cdf, total }
+    }
+
     /// Uniform CDF: all symbols equally likely.
     pub fn uniform(n: usize) -> Self {
         let freq_each = TOP / n as u32;
@@ -153,6 +224,31 @@ impl Cdf {
         }
         (lo, self.cdf[lo], self.cdf[lo + 1])
     }
+}
+
+/// `freqs[i] = 1 + trunc(f32(exps[i] * inv_sum) as f64 * inv * rem + 0.5)` for the leading
+/// multiple of four; returns how many were written. Same operations and order as the scalar
+/// loop of `Cdf::from_exps_total`; the caller guarantees finite values below 2^31.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn freqs_avx2(exps: &[f64], inv_sum: f64, inv: f64, rem: f64, freqs: &mut [u32]) -> usize {
+    use core::arch::x86_64::*;
+    let n = exps.len().min(freqs.len()) & !3;
+    let v_inv_sum = _mm256_set1_pd(inv_sum);
+    let v_inv = _mm256_set1_pd(inv);
+    let v_rem = _mm256_set1_pd(rem);
+    let half = _mm256_set1_pd(0.5);
+    let one = _mm_set1_epi32(1);
+    let mut i = 0;
+    while i < n {
+        let e = _mm256_loadu_pd(exps.as_ptr().add(i));
+        let p = _mm256_cvtps_pd(_mm256_cvtpd_ps(_mm256_mul_pd(e, v_inv_sum)));
+        let x = _mm256_add_pd(_mm256_mul_pd(_mm256_mul_pd(p, v_inv), v_rem), half);
+        let f = _mm_add_epi32(_mm256_cvttpd_epi32(x), one);
+        _mm_storeu_si128(freqs.as_mut_ptr().add(i) as *mut __m128i, f);
+        i += 4;
+    }
+    n
 }
 
 /// Range encoder with carry propagation.
@@ -876,5 +972,38 @@ mod tests {
         }
         // With corrupted data, we expect at least one mismatch or error
         assert!(mismatch, "corrupted stream should produce different symbols");
+    }
+
+    /// R-118: `from_exps_total` is the old two-step construction (normalize to `f32`, then
+    /// `from_probs_total`) bit for bit, including ties for the largest frequency.
+    #[test]
+    fn from_exps_total_matches_the_two_step_construction() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut unit = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..60 {
+            let n = [50_280usize, 257, 256, 5, 1][case % 5];
+            let spread = [0.5, 8.0, 40.0, 300.0][case % 4];
+            let mut exps: Vec<f64> = (0..n).map(|_| (-spread * unit()).exp()).collect();
+            if case % 3 == 0 {
+                exps[n / 2] = 1.0;
+                exps[n - 1] = 1.0; // tie for the maximum
+            }
+            if case % 7 == 0 {
+                exps[0] = 0.0;
+            }
+            let sum: f64 = exps.iter().sum();
+            for total in [TOP, WIDE_CDF_TOTAL, 1u32 << 30] {
+                let probs: Vec<f32> = exps.iter().map(|&e| (e * (1.0 / sum)) as f32).collect();
+                let want = Cdf::from_probs_total(&probs, total);
+                let got = Cdf::from_exps_total(&exps, sum, total);
+                assert_eq!(got.total, want.total);
+                assert!(got.cdf == want.cdf, "case {} n {} total {}", case, n, total);
+            }
+        }
     }
 }

@@ -18,7 +18,9 @@
 //! - rustc/LLVM never contracts `a * b + c` into an FMA without an explicit
 //!   `mul_add` or intrinsic (Rust has no fast-math), so evaluation follows
 //!   the source order exactly (left-associative, same as the C original);
-//! - no `f64::mul_add`, no libm call, no SIMD, no lookup depending on CPU.
+//! - no `f64::mul_add`, no libm call, no lookup depending on CPU. The only SIMD is
+//!   `exp_shifted_avx2` (R-118): the same operations in the same order, four lanes at a
+//!   time, with every special input sent to the scalar function (bit-identical, tested).
 //!
 //! Accuracy (musl): exp < 0.52 ulp, log < 0.52 ulp (round-to-nearest).
 //! Floating-point exception flags are not raised (Rust cannot observe them).
@@ -89,6 +91,24 @@ impl NumericContract {
             Self::LegacyLibm => x.exp(),
             // Contract 2 changes only the GEMV kernels; transcendentals are fmath v1.
             Self::FmathV1 | Self::FmaV1 => exp_f64(x),
+        }
+    }
+
+    /// `out[i] = exp(logits[i] as f64 - max)` under this contract (R-118): the exponential
+    /// pass of the coding CDF. Bit-identical to calling `exp` per element; the fmath
+    /// contracts run four lanes at a time when AVX2 is available and `REDUKT_NO_SIMD` is unset.
+    pub fn exp_shifted_into(self, logits: &[f32], max: f64, out: &mut [f64]) {
+        debug_assert_eq!(logits.len(), out.len());
+        #[cfg(target_arch = "x86_64")]
+        {
+            if self != Self::LegacyLibm && crate::domain::gemv::simd_avx2() {
+                // SAFETY: AVX2 was detected at run time by `simd_avx2`.
+                unsafe { exp_shifted_avx2(logits, max, out) };
+                return;
+            }
+        }
+        for (o, &l) in out.iter_mut().zip(logits) {
+            *o = self.exp((l as f64) - max);
         }
     }
 
@@ -416,6 +436,72 @@ pub fn exp_f64(x: f64) -> f64 {
     scale + scale * tmp
 }
 
+/// `exp_f64(logits[i] as f64 - max)` for a whole slice, four lanes at a time (R-118).
+///
+/// Every operation of `exp_f64`'s main path is repeated with the same operands in the same
+/// order (separate multiply and add intrinsics: nothing is fused), so the lanes are
+/// bit-identical to the scalar function. A group with any lane outside the main path
+/// (|x| < 2^-54, |x| >= 512, infinity or NaN) is computed by the scalar function. The table
+/// is read with scalar loads: `vpgatherqq` measured no faster than the scalar function.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn exp_shifted_avx2(logits: &[f32], max: f64, out: &mut [f64]) {
+    use core::arch::x86_64::*;
+    let n = logits.len().min(out.len());
+    let vmax = _mm256_set1_pd(max);
+    let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fff_ffff_ffff_ffff));
+    let tiny = _mm256_set1_pd(f64::from_bits(0x3c90_0000_0000_0000)); // 0x1p-54
+    let big = _mm256_set1_pd(512.0);
+    let invln2n = _mm256_set1_pd(EXP_INVLN2N);
+    let shift = _mm256_set1_pd(EXP_SHIFT);
+    let negln2hin = _mm256_set1_pd(EXP_NEGLN2HIN);
+    let negln2lon = _mm256_set1_pd(EXP_NEGLN2LON);
+    let c0 = _mm256_set1_pd(EXP_POLY[0]);
+    let c1 = _mm256_set1_pd(EXP_POLY[1]);
+    let c2 = _mm256_set1_pd(EXP_POLY[2]);
+    let c3 = _mm256_set1_pd(EXP_POLY[3]);
+    let n_mask = _mm256_set1_epi64x(EXP_N_MASK as i64);
+    let tab = EXP_TAB.as_ptr() as *const i64;
+    let mut i = 0;
+    while i + 4 <= n {
+        let x = _mm256_sub_pd(_mm256_cvtps_pd(_mm_loadu_ps(logits.as_ptr().add(i))), vmax);
+        let ax = _mm256_and_pd(x, abs_mask);
+        let main = _mm256_and_pd(_mm256_cmp_pd::<_CMP_GE_OQ>(ax, tiny), _mm256_cmp_pd::<_CMP_LT_OQ>(ax, big));
+        if _mm256_movemask_pd(main) != 0xF {
+            for j in i..i + 4 {
+                out[j] = exp_f64((logits[j] as f64) - max);
+            }
+            i += 4;
+            continue;
+        }
+        let z = _mm256_mul_pd(invln2n, x);
+        let kd = _mm256_add_pd(z, shift);
+        let ki = _mm256_castpd_si256(kd);
+        let kd = _mm256_sub_pd(kd, shift);
+        let r = _mm256_add_pd(_mm256_add_pd(x, _mm256_mul_pd(kd, negln2hin)), _mm256_mul_pd(kd, negln2lon));
+        let idx = _mm256_slli_epi64::<1>(_mm256_and_si256(ki, n_mask));
+        let top = _mm256_slli_epi64::<45>(ki); // 52 - 7
+        let mut ia = [0i64; 4];
+        _mm256_storeu_si256(ia.as_mut_ptr() as *mut __m256i, idx);
+        let ld = |k: usize| *tab.add(ia[k] as usize);
+        let ls = |k: usize| *tab.add(ia[k] as usize + 1);
+        let tail = _mm256_castsi256_pd(_mm256_set_epi64x(ld(3), ld(2), ld(1), ld(0)));
+        let sbits = _mm256_add_epi64(_mm256_set_epi64x(ls(3), ls(2), ls(1), ls(0)), top);
+        let r2 = _mm256_mul_pd(r, r);
+        // tmp = tail + r + r2 * (C0 + r * C1) + r2 * r2 * (C2 + r * C3), left to right.
+        let t1 = _mm256_add_pd(tail, r);
+        let t2 = _mm256_mul_pd(r2, _mm256_add_pd(c0, _mm256_mul_pd(r, c1)));
+        let t3 = _mm256_mul_pd(_mm256_mul_pd(r2, r2), _mm256_add_pd(c2, _mm256_mul_pd(r, c3)));
+        let tmp = _mm256_add_pd(_mm256_add_pd(t1, t2), t3);
+        let scale = _mm256_castsi256_pd(sbits);
+        _mm256_storeu_pd(out.as_mut_ptr().add(i), _mm256_add_pd(scale, _mm256_mul_pd(scale, tmp)));
+        i += 4;
+    }
+    for j in i..n {
+        out[j] = exp_f64((logits[j] as f64) - max);
+    }
+}
+
 /// |x| >= 1024, inf or NaN (musl: 0 for -inf, 1+x for +inf/NaN, else
 /// underflow to +0 or overflow to +inf).
 fn exp_huge(x: f64, inf_or_nan: bool) -> f64 {
@@ -667,6 +753,42 @@ mod tests {
     }
 
     const SWEEP_HASH: u64 = 0x4b70_d7a2_0436_ed3c;
+
+    /// R-118: the slice exponential (AVX2 when available) equals the scalar function bit
+    /// for bit, on the coding domain and on every special input, for any slice length.
+    #[test]
+    fn exp_shifted_into_matches_scalar_bits() {
+        let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+        let mut logits: Vec<f32> = Vec::new();
+        for i in 0..40_003 {
+            let u = rng.unit();
+            logits.push(match i % 5 {
+                0 => (-60.0 * u) as f32,
+                1 => (-745.0 * u) as f32,
+                2 => (40.0 * u - 20.0) as f32,
+                3 => (-1e-3 * u) as f32,
+                _ => (-2000.0 * u) as f32,
+            });
+        }
+        let specials = [0.0f32, -0.0, f32::NEG_INFINITY, f32::INFINITY, f32::NAN, f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE, 1e-30, -1e-30, 511.9, -511.9, 512.0, -512.0, 708.0, -708.0, 745.2, -745.2,
+            1023.9, -1023.9, 1024.0, -1024.0, f32::MAX, f32::MIN];
+        for (k, &v) in specials.iter().enumerate() {
+            logits[k * 1009 + 3] = v;
+        }
+        for &max in &[0.0f64, 20.0, -3.5, 1e-20] {
+            for contract in [NumericContract::FmathV1, NumericContract::FmaV1, NumericContract::LegacyLibm] {
+                for len in [logits.len(), 7, 4, 3, 0] {
+                    let mut out = vec![0.0f64; len];
+                    contract.exp_shifted_into(&logits[..len], max, &mut out);
+                    for (i, &o) in out.iter().enumerate() {
+                        let want = contract.exp((logits[i] as f64) - max);
+                        assert_eq!(o.to_bits(), want.to_bits(), "{} i={} x={:e}", contract.name(), i, logits[i]);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn contract_codes_and_dispatch() {
