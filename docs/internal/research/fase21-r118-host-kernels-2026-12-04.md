@@ -288,13 +288,66 @@ Kaggle CPU kernel `short-message-bench` at commit ecd8bdd: the same 480 messages
   that much (logs with a same-source primer 2.63 -> about 2.3-2.4, JSON 1.46 -> about 1.3; DERIVED): the
   conclusions of E3 do not change.
 
-## 7. What this means for the phase
+## 7. Second step the same day: sparse CM buffers (MEASURED)
 
-1. R-118 is done in its identical-output form. What is left on the host with identical output is the CM side:
-   five 200 KB buffers are zero-filled and read densely per token although the match, run and word models write
-   a handful of entries (CODE: `match_model.rs:46`, `run_model.rs:22`, `word_model.rs:73`); with twelve streams
-   that side is now 56 % of the host time. It is a candidate follow-up (HYPOTHESIS: 0.3-0.5 ms per token-stream
-   with twelve streams), not done.
+The owner delegated the next decisions ("proceed; decisions at your discretion, for the best result for the
+objective"). Two were taken: (a) do the identical-output follow-up named below in the first version of this
+document, because a sparse CM is also what any device-side pipeline needs from the host; (b) measure the
+ceiling of the GPU before building R-119 / R-120 / R-121 (section 8). Commit 1b8fbe2.
+
+CODE: the n-gram, match, run, word and segment models now clear and list only the entries they wrote
+(`compute_bias_sparse`) instead of zero-filling five 200 KB buffers per token; `AdaptiveMixer::combine_sparse`
+does one dense pass over the logits and the bias head and recomputes the full expression on the listed entries;
+`update_sparse` skips the zero terms of four of the five gradient sums. Why it is bit-identical: an untouched
+entry contributes `+0.0` terms, which can only turn a `-0.0` partial sum into `+0.0`; the dense pass and the
+gradient sums reproduce that with an explicit `+ 0.0` (per gap, for the sums). A dense fallback covers
+non-finite coefficients or probabilities. New test: 900 steps of the sparse ensemble against five zero-filled
+buffers and the dense combine / update — buffers, ensemble logits, mixer weights and bias head equal bit for bit,
+with every CM model firing.
+
+Laptop, same session, runs alternated (the machine was cooler than in section 2: compare inside this table):
+
+| Run | biases | combine | cdf | softmax | update | Total |
+|---|---|---|---|---|---|---|
+| enwik8 10 KB, 1 stream, R-118 kernels (2 runs) | 0.127 / 0.121 | 0.072 / 0.073 | 0.252 / 0.253 | 0.079 / 0.076 | 0.083 / 0.080 | 0.614 / 0.603 |
+| same, sparse CM (2 runs) | 0.050 / 0.047 | 0.035 / 0.034 | 0.281 / 0.277 | 0.083 / 0.086 | 0.047 / 0.048 | **0.496 / 0.493** |
+| 12 files x 10 KB, 12 streams, R-118 kernels | 0.351 | 0.322 | 0.535 | 0.197 | 0.268 | 1.674 |
+| same, sparse CM | 0.088 | 0.123 | 0.535 | 0.198 | 0.077 | **1.020** |
+
+The CM side went from 0.94 to 0.29 ms with twelve streams (0.28 -> 0.13 with one). Gates: same sha256 on the 12
+reference files, on facturae and UBL whole and on enwik8 alone; roundtrip 12/12; 330 unit + 3 lint + 6
+integration; 14 + 2 ignored tests with real weights.
+
+T4, kernel `fase21-host-split` version 3 (`fase21-host-split-t4/run-3/`, one run per configuration):
+
+| Run (N = 128 unless stated) | tok/s | Total ms | Phase A | GPU kernels | Copies | Other | Host thread ms |
+|---|---|---|---|---|---|---|---|
+| run 1, before R-118 | 559 | 1.789 | 0.742 | 0.858 | 0.088 | 0.102 | 2.909 |
+| run 2, R-118 kernels | 654 | 1.528 | 0.440 | 0.901 | 0.088 | 0.100 | 1.722 |
+| **run 3, + sparse CM** | **695** | **1.440** | **0.355** | 0.891 | 0.085 | 0.109 | **1.382** |
+| run 3, decompress | 753 [574, 692] | 1.327 | 0.351 | 0.890 | 0.085 | 0.001 | 1.367 |
+| run 3, N = 12 / N = 32 | 603 / 688 | 1.658 / 1.455 | 0.372 / 0.361 | 1.098 / 0.897 | — | — | 1.348 / 1.379 |
+| run 3, 1 pool thread, N = 32 | 526 [367, 474] | 1.904 | 0.922 | 0.796 | — | — | 0.918 |
+
+- **559 -> 695 tok/s over the day (1.24x), 574 -> 753 on decompress (1.31x)**, with byte-identical archives.
+  batch == single 3/3 and roundtrip 128/128 again.
+- The host is 25 % of a token-stream and the two softmaxes are 76 % of it (`cdf` 0.79 + `softmax` 0.26 of 1.38 ms
+  of thread time on that Xeon). Nothing identical-output is left that is worth more than a few percent.
+- Ceilings now (DERIVED): R-119 perfect 1.085 ms = 922 tok/s (**1.33x**); kernels infinitely fast with today's
+  host 0.549 ms (2.6x). Cost about $27-31 per raw GB.
+
+## 8. What the card can do: ceiling probe
+
+NOT MEASURED YET: kernel `gpu-ceiling-probe` (`notebooks/gpu-ceiling-probe.py`) is in the Kaggle GPU queue.
+It runs Mamba-130M in PyTorch on the T4 — step and prefill, fp32 and fp16, with softmax, integer CDF and
+interval lookup on the device — and reports tok/s, the bits lost by fp16 and whether the integers the coder
+would see are identical across batch shapes and between prefill and step. This section is replaced by the
+measurement.
+
+## 9. What this means for the phase
+
+1. R-118 is done in its identical-output form, in two steps (sections 1-3 and 7). What remains on the host is the
+   two softmaxes (three quarters of it) and they cannot be merged or shortened without changing the stream.
 2. R-119 (probability pipeline on the device) buys less than it did yesterday: at most 1.40x, against 1.71x
    before R-118 (section 3). The author recommends not building it as specified; the owner decides.
 3. The stop rule as written ("if CLI tok/s stay flat with N after R-119, the phase stops") is still predicted to

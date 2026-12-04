@@ -20,6 +20,9 @@ byte-identical, so every gate is re-checked on the plugin path with the 64-bit c
 scale curve through the plugin with the new coder (10 KB to 1 MB in one lockstep batch with roundtrip, 2 MB
 alone): `curve.csv`. Download run 2 into `fase21-host-split-t4/run-2`.
 
+Run 3 (2026-12-04, commit 1b8fbe2): the same host-split runs after the CM buffers went sparse; no curve
+(`RUN_CURVE=1` re-enables it). Download into `fase21-host-split-t4/run-3`.
+
 Launch (repo root, after scripts/kaggle-setup.sh):
     cp notebooks/fase21-host-split.py notebooks/fase21-host-split/
     python -m kaggle kernels push -p notebooks/fase21-host-split
@@ -40,7 +43,8 @@ import sys
 import time
 
 REPO_URL = os.environ.get("REDUKT_REPO", "https://github.com/DavidCaastro/redukt.git")
-REDUKT_REF = os.environ.get("REDUKT_REF", "ecd8bdd")   # R-118 host kernels (run 1 was 5c4fa90)
+REDUKT_REF = os.environ.get("REDUKT_REF", "1b8fbe2")   # run 3: sparse CM buffers (run 1 5c4fa90, run 2 ecd8bdd)
+RUN_CURVE = os.environ.get("RUN_CURVE", "0") == "1"     # the enwik8 curve takes 2.7 h; run 2 has it
 CURVE = [("enwik8.10k", 10_240), ("enwik8.50k", 51_200), ("enwik8.100k", 102_400), ("enwik8.500k", 512_000),
          ("enwik8.1m", 1_048_576)]
 CURVE_TAIL = ("enwik8.2m", 2_097_152)
@@ -318,7 +322,8 @@ def main():
             quant="q8")
     measure(ctx, "cpu-q8-compress-n12", "compress", srcs[12], out("cpu12"), 12, backbone="mamba", quant="q8")
     flush()
-    curve(ctx, out)
+    if RUN_CURVE:
+        curve(ctx, out)
     log(f"\nDONE in {(time.time() - T_START) / 60:.1f} min")
     flush()
 

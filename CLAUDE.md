@@ -145,8 +145,14 @@ next identical-output candidate, not done. **On the T4 (MEASURED, Kaggle, `fase2
 N=128 559 -> 654 tok/s (1.17x), decompress 574 -> 692; per token-stream 1.789 -> 1.528 ms = host Phase A 0.440
 (29 %, was 0.742) + GPU kernels 0.901 (59 %) + copies 0.088 + other 0.100**; the kernel time moves 5-17 % between
 sessions, the size of the effect. The CPU tier on the same host did not move. About $28-32 per raw GB (DERIVED):
-the verdict stands. **R-119 perfect is now worth at most 1.40x (was 1.71x)**; the author recommends not building
-it as specified (new numeric tier + CUDA + CPU reference for 1.4x) — owner's decision, not taken. Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
+the verdict stands. **Second step the same day (1b8fbe2): sparse CM buffers** — the CM models list the entries
+they write (`compute_bias_sparse`), `AdaptiveMixer::combine_sparse` / `update_sparse` skip the zero terms with an
+explicit `+ 0.0` so every sum stays bit-identical; host 1.67 -> 1.02 ms with 12 streams on the laptop, same
+sha256 on the 12 reference files. **T4 after both steps (MEASURED, `run-3/`): N=128 695 tok/s (559 at the start
+of the day, 1.24x), decompress 753 (1.31x); host 25 %, kernels 62 %; the two softmaxes are 76 % of the host**
+and cannot be merged without changing the stream. **R-119 perfect is now worth at most 1.33x (was 1.71x)**. The
+owner delegated the decisions on 2026-12-04; taken: measure the GPU ceiling (`notebooks/gpu-ceiling-probe.py`)
+before building R-119 / R-120 / R-121. Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
@@ -509,8 +515,8 @@ Aggregate gain ~9x per machine over the 34 tok/s start, but per-vCPU efficiency 
 See "Commercial Target". Next lever: host pipeline of the plugin lockstep (R-110), then GPU batch kernels.
 The idle re-measurement (12 files = 75,398 tokens; 32 files = 198,844 tokens) and an independent review confirmed the BPB
 gates exactly and batch-vs-single identity (N=1,2,3, both directions). `redukt api` has byte-for-byte parity with the CLI
-(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-04, after R-118: 329 unit + 3 lint + 6 integration, also with `REDUKT_NO_SIMD=1` and on Linux,
-and 14 + 2 + 7 ignored tests with real weights; the integration tests find the binary through
+(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-04, after R-118: 330 unit + 3 lint + 6 integration (329 + 3 + 6 also with `REDUKT_NO_SIMD=1` and
+on Linux), and 14 + 2 ignored tests with real weights; the integration tests find the binary through
 `CARGO_BIN_EXE_redukt`; 2026-12-03, after R-124: 326 unit + 3 lint + 6 integration, and all 20 + 2 integration
 tests with real weights; before R-124 the same day: 324 unit; 2026-11-16: 319 unit; before, 2026-11-14): 318 unit + 3 lint +
 5 integration (+ 6 / 15 ignored; all ignored integration tests pass with real weights, 07-legacy-fixes §11).

@@ -9,3 +9,10 @@ enwik8-10k compress,final (ecd8bdd),1,3611,0.153,0.064,0.400,0.001,0.182,0.119,0
 12 files x 10k compress,final (ecd8bdd),12,77221,0.423,0.250,0.490,0.001,0.212,0.216,1.591,180.3
 5 whole industry files compress,final (ecd8bdd),5,290112,0.300,0.144,0.523,0.001,0.231,0.169,1.369,81.7
 12 x enwik8 10k compress (2026-12-03),before (5c4fa90),12,36468,0.502,0.310,1.087,0.001,0.780,0.247,2.927,158.4
+enwik8-10k compress (evening session: machine cooler),R-118 kernels (ecd8bdd) run 1,1,3611,0.127,0.072,0.252,0.000,0.079,0.083,0.614,133.4
+enwik8-10k compress (evening session: machine cooler),R-118 kernels (ecd8bdd) run 2,1,3611,0.121,0.073,0.253,0.000,0.076,0.080,0.603,139.6
+enwik8-10k compress (evening session: machine cooler),sparse CM buffers (1b8fbe2) run 1,1,3611,0.050,0.035,0.281,0.000,0.083,0.047,0.496,142.1
+enwik8-10k compress (evening session: machine cooler),sparse CM buffers (1b8fbe2) run 2,1,3611,0.047,0.034,0.277,0.000,0.086,0.048,0.493,140.1
+12 files x 10k compress (evening session),R-118 kernels (ecd8bdd),12,77221,0.351,0.322,0.535,0.000,0.197,0.268,1.674,302.9
+12 files x 10k compress (evening session),sparse CM buffers (1b8fbe2),12,77221,0.088,0.123,0.535,0.000,0.198,0.077,1.020,311.3
+facturae + UBL whole files compress (evening session),sparse CM buffers (1b8fbe2),2,57195,0.052,0.038,0.339,0.000,0.109,0.056,0.594,174.3

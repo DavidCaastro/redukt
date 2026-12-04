@@ -1,0 +1,388 @@
+$ /kaggle/working/redukt/target/maxperf/redukt compress --input-dir '/kaggle/working/tmp/in_12' --output-dir '/kaggle/working/out/cpu12' --jobs 12 --backbone mamba --quant q8 --weights /kaggle/working/redukt/weights/mamba-130m --no-governor
+[compress] lockstep batch: 12 files, 12 streams
+[mamba] loading from weights/mamba-130m/model.safetensors ...
+[mamba] detected: d_model=768, n_layer=24, vocab=50280
+[mamba] loaded layer 8/24
+[mamba] loaded layer 16/24
+[mamba] loaded layer 24/24
+[mamba] model loaded: 146.5 MB (profile Q8)
+[mamba] weight bytes/token: 146.5 MB (layers 107.4 + head 39.1), 4 GEMV threads
+[mamba-bpe] loading from weights/mamba-130m/tokenizer.json ...
+[mamba-bpe] added 13 synthetic byte tokens (IDs 50254..50266)
+[mamba-bpe] loaded: 50267 vocab entries, 50009 merges
+[lockstep] model loaded in 0.9s: backbone mamba, profile Q8, vocab 50280; 12 streams x ~4.9 MB (state+scratch 2.7 MB, buffers+CM 2.2 MB) = ~59 MB, 4 pool threads
+[w000.10k] content: structured-text (entropy=5.11 alpha=82 print=1.000 xml=0.0496 exp_ent=4.83 exp_a=59 magic=None)
+[w001.10k] content: text (entropy=4.69 alpha=86 print=0.997 xml=0.0000 exp_ent=4.58 exp_a=53 magic=None)
+[w002.10k] content: text (entropy=5.15 alpha=144 print=0.973 xml=0.0155 exp_ent=4.93 exp_a=73 magic=None)
+[w003.10k] content: text (entropy=4.98 alpha=86 print=0.999 xml=0.0000 exp_ent=4.69 exp_a=60 magic=None)
+[w004.10k] content: text (entropy=4.86 alpha=87 print=0.988 xml=0.0000 exp_ent=4.74 exp_a=64 magic=None)
+[w005.10k] content: text (entropy=5.21 alpha=116 print=0.988 xml=0.0056 exp_ent=5.12 exp_a=84 magic=None)
+[w006.10k] content: text (entropy=5.17 alpha=131 print=0.985 xml=0.0105 exp_ent=5.30 exp_a=92 magic=None)
+[w007.10k] content: text (entropy=5.06 alpha=102 print=0.995 xml=0.0388 exp_ent=4.98 exp_a=77 magic=None)
+[w008.10k] content: text (entropy=4.65 alpha=74 print=1.000 xml=0.0000 exp_ent=4.62 exp_a=58 magic=None)
+[w009.10k] content: text (entropy=4.70 alpha=79 print=1.000 xml=0.0000 exp_ent=4.79 exp_a=62 magic=None)
+[w010.10k] content: text (entropy=5.40 alpha=146 print=0.970 xml=0.0044 exp_ent=4.99 exp_a=64 magic=None)
+[w011.10k] content: text (entropy=5.32 alpha=131 print=0.984 xml=0.0071 exp_ent=5.09 exp_a=72 magic=None)
+
+[lockstep] 0 files done | 12 active | 12 tokens | 3.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 120 tokens | 24.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 240 tokens | 40.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 348 tokens | 49.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 456 tokens | 57.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 564 tokens | 62.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 684 tokens | 67.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 804 tokens | 71.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 924 tokens | 75.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1044 tokens | 77.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1164 tokens | 80.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1284 tokens | 82.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1404 tokens | 84.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1512 tokens | 85.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1620 tokens | 86.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1740 tokens | 87.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1860 tokens | 88.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 1980 tokens | 89.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2100 tokens | 90.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2220 tokens | 91.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2328 tokens | 92.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2448 tokens | 92.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2568 tokens | 93.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2676 tokens | 93.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2796 tokens | 94.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 2904 tokens | 95.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3024 tokens | 95.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3144 tokens | 96.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3264 tokens | 96.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3384 tokens | 96.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3504 tokens | 97.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3624 tokens | 97.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3744 tokens | 97.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3852 tokens | 98.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 3972 tokens | 98.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4092 tokens | 98.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4200 tokens | 99.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4308 tokens | 99.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4428 tokens | 99.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4548 tokens | 99.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4668 tokens | 99.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4788 tokens | 100.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 4896 tokens | 100.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5016 tokens | 100.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5136 tokens | 100.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5256 tokens | 100.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5376 tokens | 101.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5496 tokens | 101.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5616 tokens | 101.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5736 tokens | 101.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5856 tokens | 101.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 5964 tokens | 101.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6084 tokens | 101.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6204 tokens | 101.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6312 tokens | 102.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6432 tokens | 102.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6552 tokens | 102.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6672 tokens | 102.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6792 tokens | 102.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 6912 tokens | 102.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7032 tokens | 102.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7152 tokens | 102.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7272 tokens | 103.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7392 tokens | 103.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7512 tokens | 103.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7632 tokens | 103.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7752 tokens | 103.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7872 tokens | 103.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 7992 tokens | 103.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8100 tokens | 103.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8208 tokens | 103.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8328 tokens | 103.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8448 tokens | 103.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8568 tokens | 103.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8688 tokens | 104.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8808 tokens | 104.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 8928 tokens | 104.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9048 tokens | 104.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9156 tokens | 104.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9264 tokens | 104.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9384 tokens | 104.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9504 tokens | 104.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9612 tokens | 104.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9732 tokens | 104.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9840 tokens | 104.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 9960 tokens | 104.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10080 tokens | 104.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10200 tokens | 104.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10308 tokens | 104.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10428 tokens | 104.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10548 tokens | 104.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10668 tokens | 105.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10788 tokens | 105.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 10908 tokens | 105.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11028 tokens | 105.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11148 tokens | 105.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11256 tokens | 105.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11364 tokens | 105.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11472 tokens | 105.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11592 tokens | 105.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11712 tokens | 105.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11820 tokens | 105.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 11928 tokens | 105.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12048 tokens | 105.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12168 tokens | 105.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12288 tokens | 105.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12396 tokens | 105.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12504 tokens | 105.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12624 tokens | 105.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12744 tokens | 105.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12864 tokens | 105.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 12972 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13092 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13200 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13308 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13416 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13524 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13632 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13752 tokens | 105.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13872 tokens | 105.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 13980 tokens | 105.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14100 tokens | 105.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14208 tokens | 105.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14328 tokens | 105.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14448 tokens | 105.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14568 tokens | 105.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14676 tokens | 105.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14796 tokens | 105.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 14916 tokens | 105.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15036 tokens | 105.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15156 tokens | 106.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15264 tokens | 106.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15372 tokens | 106.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15492 tokens | 106.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15612 tokens | 106.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15720 tokens | 106.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15828 tokens | 106.0 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 15948 tokens | 106.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16068 tokens | 106.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16188 tokens | 106.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16308 tokens | 106.1 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16428 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16548 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16656 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16764 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16872 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 16992 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17112 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17232 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17340 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17460 tokens | 106.2 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17580 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17700 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17808 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 17916 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18036 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18156 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18276 tokens | 106.3 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18396 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18516 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18636 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18756 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18864 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 18984 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19092 tokens | 106.4 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19212 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19332 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19452 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19560 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19680 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19800 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 19908 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20016 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20124 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20244 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20352 tokens | 106.5 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20472 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20592 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20700 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20808 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 20916 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21024 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21144 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21264 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21384 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21504 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21624 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21744 tokens | 106.6 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21864 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 21984 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22104 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22212 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22320 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22440 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22560 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22680 tokens | 106.7 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22800 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 22920 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23040 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23148 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23268 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23376 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23484 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23604 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23712 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23832 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 23940 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24048 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24156 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24264 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24372 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24480 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24600 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24720 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24828 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 24948 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25068 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25188 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25296 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25416 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25524 tokens | 106.8 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25644 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25764 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25884 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 25992 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26100 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26208 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26316 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26424 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26532 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26640 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26748 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26868 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 26988 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27096 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27216 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27336 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27444 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27552 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27660 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27768 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 27888 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 28008 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 28128 tokens | 106.9 tok/s aggregate   
+[lockstep] 0 files done | 12 active | 28248 tokens | 106.9 tok/s aggregate   
+[compress] w008.10k -> w008.10k.rdkt (10240 -> 1373 bytes, 1.0727 BPB, 2358 tokens, 9.0 tok/s)   
+
+[lockstep] 1 files done | 11 active | 28362 tokens | 106.9 tok/s aggregate   
+[lockstep] 1 files done | 11 active | 28472 tokens | 106.9 tok/s aggregate   
+[lockstep] 1 files done | 11 active | 28582 tokens | 106.9 tok/s aggregate   
+[lockstep] 1 files done | 11 active | 28692 tokens | 106.9 tok/s aggregate   
+[lockstep] 1 files done | 11 active | 28802 tokens | 106.9 tok/s aggregate   
+[lockstep] 1 files done | 11 active | 28912 tokens | 106.9 tok/s aggregate   
+[lockstep] 1 files done | 11 active | 29022 tokens | 106.9 tok/s aggregate   
+[compress] w009.10k -> w009.10k.rdkt (10240 -> 1301 bytes, 1.0164 BPB, 2426 tokens, 9.0 tok/s)   
+
+[lockstep] 2 files done | 10 active | 29134 tokens | 106.9 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29244 tokens | 106.9 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29354 tokens | 106.9 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29464 tokens | 106.9 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29574 tokens | 106.8 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29684 tokens | 106.8 tok/s aggregate   
+[lockstep] 2 files done | 10 active | 29784 tokens | 106.8 tok/s aggregate   
+[compress] w001.10k -> w001.10k.rdkt (10240 -> 1393 bytes, 1.0883 BPB, 2510 tokens, 9.0 tok/s)   
+
+[lockstep] 3 files done | 9 active | 29893 tokens | 106.8 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30001 tokens | 106.8 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30109 tokens | 106.8 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30217 tokens | 106.8 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30325 tokens | 106.7 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30433 tokens | 106.7 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30541 tokens | 106.7 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30649 tokens | 106.7 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30757 tokens | 106.7 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30865 tokens | 106.6 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 30973 tokens | 106.6 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 31081 tokens | 106.6 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 31189 tokens | 106.6 tok/s aggregate   
+[lockstep] 3 files done | 9 active | 31297 tokens | 106.6 tok/s aggregate   
+[compress] w004.10k -> w004.10k.rdkt (10240 -> 1478 bytes, 1.1547 BPB, 2668 tokens, 9.1 tok/s)   
+
+[lockstep] 4 files done | 8 active | 31410 tokens | 106.6 tok/s aggregate   
+[lockstep] 4 files done | 8 active | 31522 tokens | 106.6 tok/s aggregate   
+[lockstep] 4 files done | 8 active | 31634 tokens | 106.6 tok/s aggregate   
+[lockstep] 4 files done | 8 active | 31746 tokens | 106.6 tok/s aggregate   
+[lockstep] 4 files done | 8 active | 31850 tokens | 106.6 tok/s aggregate   
+[compress] w003.10k -> w003.10k.rdkt (10240 -> 1505 bytes, 1.1758 BPB, 2745 tokens, 9.2 tok/s)   
+
+[lockstep] 5 files done | 7 active | 31964 tokens | 106.6 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32076 tokens | 106.6 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32188 tokens | 106.6 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32300 tokens | 106.6 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32412 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32524 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32636 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32748 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32860 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 32965 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33077 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33189 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33308 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33420 tokens | 106.7 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33532 tokens | 106.8 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33644 tokens | 106.8 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33756 tokens | 106.8 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33868 tokens | 106.8 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 33980 tokens | 106.8 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 34092 tokens | 106.8 tok/s aggregate   
+[lockstep] 5 files done | 7 active | 34204 tokens | 106.8 tok/s aggregate   
+[compress] w002.10k -> w002.10k.rdkt (10240 -> 1349 bytes, 1.0539 BPB, 3073 tokens, 9.6 tok/s)   
+
+[compress] w006.10k -> w006.10k.rdkt (10240 -> 1397 bytes, 1.0914 BPB, 3078 tokens, 9.7 tok/s)   
+
+[lockstep] 7 files done | 5 active | 34313 tokens | 106.8 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34418 tokens | 106.8 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34518 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34623 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34728 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34833 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 34938 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 35038 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 35143 tokens | 106.7 tok/s aggregate   
+[lockstep] 7 files done | 5 active | 35248 tokens | 106.6 tok/s aggregate   
+[compress] w007.10k -> w007.10k.rdkt (10240 -> 1193 bytes, 0.9320 BPB, 3280 tokens, 10.0 tok/s)   
+
+[compress] w005.10k -> w005.10k.rdkt (10240 -> 1447 bytes, 1.1305 BPB, 3296 tokens, 10.0 tok/s)   
+
+[lockstep] 9 files done | 3 active | 35346 tokens | 106.6 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35418 tokens | 106.5 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35493 tokens | 106.4 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35565 tokens | 106.3 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35640 tokens | 106.2 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35712 tokens | 106.1 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35787 tokens | 106.0 tok/s aggregate   
+[lockstep] 9 files done | 3 active | 35856 tokens | 105.9 tok/s aggregate   
+[compress] w011.10k -> w011.10k.rdkt (10240 -> 1557 bytes, 1.2164 BPB, 3486 tokens, 10.4 tok/s)   
+
+[lockstep] 10 files done | 2 active | 35928 tokens | 105.8 tok/s aggregate   
+[compress] w010.10k -> w010.10k.rdkt (10240 -> 1513 bytes, 1.1820 BPB, 3536 tokens, 10.5 tok/s)   
+
+[lockstep] 11 files done | 1 active | 35999 tokens | 105.7 tok/s aggregate   
+[compress] w000.10k -> w000.10k.rdkt (10240 -> 1184 bytes, 0.9250 BPB, 3611 tokens, 10.6 tok/s)   
+
+[compress] lockstep phases: CM+coder 13.1s, forward 324.7s, other 3.8s
+[compress] host phases: biases 0.143, combine 0.080, cdf 0.782, coder 0.000, softmax 0.241, update 0.106 = 1.352 ms per token-stream (thread time)
+
+[compress] results (12 files, 1 model group(s), 342.6s total):
+  file                                    input     output      BPB   tokens     tok/s status
+  w008.10k                                10240       1373   1.0727     2358       9.0 OK
+  w009.10k                                10240       1301   1.0164     2426       9.0 OK
+  w001.10k                                10240       1393   1.0883     2510       9.0 OK
+  w004.10k                                10240       1478   1.1547     2668       9.1 OK
+  w003.10k                                10240       1505   1.1758     2745       9.2 OK
+  w002.10k                                10240       1349   1.0539     3073       9.6 OK
+  w006.10k                                10240       1397   1.0914     3078       9.7 OK
+  w007.10k                                10240       1193   0.9320     3280      10.0 OK
+  w005.10k                                10240       1447   1.1305     3296      10.0 OK
+  w011.10k                                10240       1557   1.2164     3486      10.4 OK
+  w010.10k                                10240       1513   1.1820     3536      10.5 OK
+  w000.10k                                10240       1184   0.9250     3611      10.6 OK
+  TOTAL                                  122880      16690
+[compress] 12/12 succeeded; 36067 tokens in 341.6s of lockstep = 105.6 tok/s aggregate (28.5 s/file wall)
