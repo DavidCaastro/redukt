@@ -1,0 +1,15 @@
+{
+    "id": "jdavidpcastro/r124-linux-gate",
+    "title": "R124 Linux Gate",
+    "code_file": "r124-linux-gate.py",
+    "language": "python",
+    "kernel_type": "script",
+    "is_private": "true",
+    "enable_gpu": "false",
+    "enable_tpu": "false",
+    "enable_internet": "true",
+    "dataset_sources": [],
+    "competition_sources": [],
+    "kernel_sources": [],
+    "docker_image_pinning_type": "latest"
+}

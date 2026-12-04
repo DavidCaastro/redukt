@@ -62,6 +62,9 @@ Admitted paths to close it (every new phase must justify itself against one of t
    messages (480 real messages of 128-2048 B, CPU path, roundtrip 24/24): `.azth` is 41-53% smaller than
    brotli -11 (30/30 cells); vs zstd -19 with a domain dictionary it wins 16/30 (all text, everything at 2 KB)
    and loses on short log/JSON messages because of the 19-byte header (payload alone wins 24/30, -26..-42%).
+   Re-measured 2026-12-04 with the 64-bit coder (`short-message-bench/run-2`, roundtrip 24/24): archives 5-8 %
+   smaller on average, -38..-62 % against brotli (30/30), **20/30 against zstd + dictionary, payload 27/30**;
+   E3 not re-run (its ratios move by the same 6-14 %, conclusions unchanged — DERIVED).
    Viable WITH CONDITIONS: compact message framing (R-114), the sender terminal must run a 130 MB model and
    ARM <-> x86 determinism (R-115, reactivates R-104 F2), unverified market size (R-116), text-like traffic.
    R-116 desk research 2026-11-15 (`docs/internal/research/r116-path3-market-2026-11-15.md`, third-party figures
@@ -108,10 +111,12 @@ enwik8 100 KB 12,737 -> **12,334 B** (-3.2 %), dickens 100 KB 13,377 -> 12,924 B
 length on all of them. The CDF total was chosen by a measured sweep (2^24..2^30): larger totals help cheap tokens
 (2^24 costs +0.7..+0.9 % on logs / XML) and penalize mispredicted ones (2^30 costs +0.05..+0.10 % on prose); 2^28
 is within 0.06 % of the best on every file. `compress --coder 32` (single file) reproduces pre-R-124 archives byte
-for byte. NOT verified: Windows == Linux on a new-coder archive (no Linux toolchain locally; the old fixtures are
-still reproduced with `--coder 32`), the GPU plugin path, and **every benchmark table below, which predates
-R-124** (10 KB windows, whole files, T4 curves, short messages: upper bounds until re-measured). PROFILE has no
-reserved bit left. It is ratio at zero compute and does not change the Fase 20 verdict. **R-117 host split on the T4, MEASURED
+for byte. **Closed 2026-12-04** (`docs/internal/research/fase21-r118-host-kernels-2026-12-04.md`): Windows == Linux
+MEASURED on Kaggle (Linux x86-64, Xeon with AVX2; enwik8 10 KB Q8 / F32 and 100 KB Q8 with the Windows sha256,
+goldens reproduced, scalar tier identical, a Windows archive decoded on Linux; 17/17, `linux-gate-r124/`), and the
+reference tables re-measured (12 files at 10 KB, five whole industry files, 480 short messages; the T4 curve is
+the only one still on the 32-bit coder). `sao` is the one measured file where the 64-bit coder is worse (+0.83 %).
+PROFILE has no reserved bit left. It is ratio at zero compute and does not change the Fase 20 verdict. **R-117 host split on the T4, MEASURED
 2026-12-03** (Kaggle, `fase21-r117-part2-2026-12-03.md` section 3, `data/benchmark/results/fase21-host-split-t4/run-1/`;
 plugin F32, 4 vCPU, one run per configuration): per token-stream at N=128, **1.789 ms = host Phase A 0.742 (41.5 %)
 + GPU kernels 0.858 (48 %) + device-to-host copy 0.047 + host copy of the logits 0.041 + other 0.102**; 559 tok/s.
@@ -126,7 +131,19 @@ backbone, 1.49 M tokens of enwik9, backbone-only code lengths): best variant (k-
 24-30x fewer head multiply-adds) **+12.7 % on enwik8, +13.2 % on unseen enwik9, +28 % on dickens, 2.3-5.6x the bits
 on invoice XML and logs**; the cheap linear variant (112-126x fewer) +27 % on enwik8. R-122 (condition <= +5 %)
 has no support and stays closed unless a different design (joint backbone training, more data, larger K — not
-run) shows the loss. R-117 is done. Tools: `compress` /
+run) shows the loss. R-117 is done. **R-118 DONE 2026-12-04 in its identical-output form**
+(`fase21-r118-host-kernels-2026-12-04.md`, `data/benchmark/results/reference-tables-r124-2026-12-04/`): the f64
+exponential of the CDF and the f32 exponential of the CM softmax run in AVX2 with bit-identical results
+(`NumericContract::exp_shifted_into`, `tensor::exp_shifted_ps`), the CDF is built straight from the exponentials
+(`Cdf::from_exps_total`, AVX2 quantization, no per-token vectors). Host thread time per token-stream, MEASURED on
+the laptop: **1.49 -> 0.92 ms with 1 stream, 2.93 -> 1.59 ms with 12**; same sha256 before / after, batch ==
+single, SIMD == scalar, Windows == Linux. One softmax could NOT be removed without changing the stream (f64 for
+the CDF, f32 for the CM), and three sequential 50,280-term sums remain (~0.15 ms). On CPU it is worth 3-4 % of
+wall-clock at most (Phase A 6.6 % -> 4.7 %). AVX2 gathers measured no faster than scalar table loads. With 12
+streams the CM buffers (biases + combine + update, 0.89 ms) now cost more than the two softmaxes (0.70 ms): the
+next identical-output candidate, not done. T4 measurement: kernel `fase21-host-split` version 2 running
+(PROJECTED 559 -> ~690 tok/s). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
+reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
 64-bit coder on the old CDF and the product coder, and scores CDF totals 2^25..2^30 (evaluation only).
@@ -339,7 +356,10 @@ Provenance documented in `weights/MANIFEST.md`.
     enwik8/facturae/apache, F32 and Q8 (re-verified 2026-11-10 with R-108 archives: enwik8 10 KB and 100 KB Q8
     sha256 d550671b… / d907ffc0… identical on the i5 and the Kaggle Xeon; since 2026-11-16 the Linux 10 KB
     archives are tracked in `data/test-fixtures/linux-x86_64/` and checked by the ignored test
-    `linux_reference_archives_match` — they carry the legacy AZTH magic, identity is from byte 4 on)
+    `linux_reference_archives_match` — they carry the legacy AZTH magic, identity is from byte 4 on and needs
+    `--coder 32`; since 2026-12-04 the same directory holds the Linux archives of the 64-bit coder,
+    `enwik8.10k.{q8,f32}.rdkt`, which a default compress must equal byte for byte; kernel
+    `notebooks/r124-linux-gate.py` repeats the whole gate on Linux)
 2c. API == CLI gate (R-102): `redukt api` compress output sha256 == CLI output sha256 (enwik8 10 KB, Q8 and F32)
 3. Full benchmark matches verified results (see below)
 4. NOTICE file up to date
@@ -365,10 +385,12 @@ Use `--quant f32|q8|q4|auto` to force quantization, `--backbone rwkv|mamba|auto`
 
 ### Reference BPB (enwik8 10KB)
 - **compress (Mamba+CM Q8, RDKT v5 + R-124 64-bit coder, `--bytes 10240`)**: **0.9250 BPB (1,184 B)**, sha256
-  3be9661a... [MEASURED: 2026-12-03, Windows] — current reference; F32: **0.9219 BPB (1,180 B)**, sha256 f1bdf91d...
+  3be9661a... [MEASURED: 2026-12-03 Windows, 2026-12-04 Linux, same bytes] — current reference; F32:
+  **0.9219 BPB (1,180 B)**, sha256 f1bdf91d...
 - **compress (Mamba+CM Q8, enwik8 100 KB, R-124)**: **0.9636 BPB (12,334 B)** [MEASURED: 2026-12-03]
-- The entries below are the 32-bit coder (`compress --coder 32` reproduces them); every table further down
-  was measured with it and has not been re-run.
+- The entries below are the 32-bit coder (`compress --coder 32` reproduces them). The 12-file table and the
+  industry whole-file figures further down were re-measured on 2026-12-04; the RWKV, scale, T4 and Fase 19
+  tables were not.
 - **compress (Mamba+CM F32, AZTH v5 + R-108 RESET_LOG2, `--bytes 10240`)**: 0.9648 BPB (1,235 B) [MEASURED: 2026-11-10]
   (current reference; 0.9641 before R-108 and 0.9633 under v4 — same coded stream, +1 B header each time)
 - **compress (Mamba+CM Q8, AZTH v5 + R-108)**: 0.9695 BPB (1,241 B; 0.9688 before R-108) [MEASURED: 2026-11-10]
@@ -381,38 +403,43 @@ Use `--quant f32|q8|q4|auto` to force quantization, `--backbone rwkv|mamba|auto`
 - **coder efficiency**: 94.5% on enwik8 Mamba, 96.0% RWKV with the 32-bit coder; since R-124 the stream is
   within +0.11 % of the ideal length (5 files)
 
-### Strongest Results (dual-backbone, actual AZTH, 10KB)
+### Strongest Results (Mamba-130M Q8, actual RDKT, 10 KB, 64-bit coder) [MEASURED: 2026-12-04]
 | File | Redukt BPB | brotli-11 | Δ | Backbone |
 |---|---|---|---|---|
-| apache-access.log | **0.216** | 0.466 | **-54%** | Mamba |
-| samba | **0.271** | 2.220 | **-88%** | Mamba |
-| facturae-batch.xml | **0.389** | 0.890 | **-56%** | Mamba |
-| ubl-invoice-batch.xml | **0.446** | 0.888 | **-50%** | Mamba |
-| dickens | **0.652** | 2.778 | **-77%** | Mamba |
-| enwik8 | **0.961** | 2.352 | **-59%** | Mamba |
+| apache-access.log | **0.184** | 0.466 | **-61%** | Mamba |
+| samba | **0.257** | 2.220 | **-88%** | Mamba |
+| facturae-batch.xml | **0.367** | 0.890 | **-59%** | Mamba |
+| ubl-invoice-batch.xml | **0.424** | 0.888 | **-52%** | Mamba |
+| dickens | **0.627** | 2.778 | **-77%** | Mamba |
+| enwik8 | **0.925** | 2.352 | **-61%** | Mamba |
 
-### Full Benchmark (12 files, 10KB, Mamba F32 / RWKV Q8) [MEASURED: 2026-10-31]
-| File | BPB | Backbone | vs brotli | vs gzip |
-|---|---|---|---|---|
-| apache-access.log | 0.216 | Mamba | -54% | -60% |
-| facturae-batch.xml | 0.389 | Mamba | -56% | -64% |
-| ubl-invoice-batch.xml | 0.446 | Mamba | -50% | -59% |
-| nci | 0.609 | Mamba | -17% | -35% |
-| dickens | 0.652 | Mamba | -77% | -82% |
-| enwik8 | 0.961 | Mamba | -59% | -68% |
-| samba | 0.271 | Mamba | -88% | -91% |
-| mozilla | 1.938 | Mamba | -4% | -18% |
-| mr | 2.391 | RWKV | +1% | -14% |
-| ooffice | 3.750 | RWKV | +37% | +29% |
-| x-ray | 4.887 | Mamba | +6% | -17% |
-| sao | 8.666 | Mamba | +45% | +36% |
+### Full Benchmark (12 files, 10KB, Mamba Q8 default, reset 4096, 64-bit coder) [MEASURED: 2026-12-04]
+`data/benchmark/results/reference-tables-r124-2026-12-04/ten-kb-12-files.csv`; one lockstep batch, roundtrip 12/12.
+| File | BPB | Bytes | vs brotli | vs gzip | BPB 2026-10-31 (older binary) |
+|---|---|---|---|---|---|
+| apache-access.log | 0.1836 | 235 | -61% | -66% | 0.216 |
+| samba | 0.2570 | 329 | -88% | -91% | 0.271 |
+| facturae-batch.xml | 0.3672 | 470 | -59% | -66% | 0.389 |
+| ubl-invoice-batch.xml | 0.4242 | 543 | -52% | -61% | 0.446 |
+| nci | 0.5703 | 730 | -22% | -39% | 0.609 |
+| dickens | 0.6273 | 803 | -77% | -83% | 0.652 |
+| enwik8 | 0.9250 | 1,184 | -61% | -69% | 0.961 |
+| mozilla | 1.8984 | 2,430 | -6% | -20% | 1.938 |
+| mr | 2.4086 | 3,083 | +1.5% | -13% | 2.391 (RWKV) |
+| ooffice | 4.0977 | 5,245 | +49% | +41% | 3.750 (RWKV) |
+| x-ray | 5.8797 | 7,526 | +28% | +0.1% | 4.887 |
+| sao | 9.2305 | 11,815 | +54% | +45% | 8.666 |
 
-Wins 8/12 vs brotli-11, 10/12 vs gzip-9. Average win margin: -50.5% vs brotli — **10 KB windows only**. On whole files
-brotli-11 gives UBL 0.247 (Redukt 0.446 at 10 KB), facturae 0.395 (0.389), apache 0.313 (0.216)
-(`competitors-fullsize-2026-11-01.csv`): the XML margin is a window artifact and the log margin shrinks. Never quote
-the -50.5% externally without the 10 KB label.
-Loses: sao +45%, ooffice +37%, x-ray +6%, mr +1% (binary/high-entropy).
-Full evidence: `data/benchmark/results/dual-backbone-benchmark.md`, `.csv`.
+Wins 8/12 vs brotli-11, 9/12 vs gzip-9 (was 10: `x-ray` is now level with gzip). Average win margin: -53.3% vs
+brotli (was -50.5%) — **10 KB windows only**. On whole files brotli-11 gives UBL 0.247 (Redukt 0.424 at 10 KB),
+facturae 0.395 (0.367), apache 0.313 (0.184) (`competitors-fullsize-2026-11-01.csv`): the XML margin is a window
+artifact and the log margin shrinks. Never quote the -53.3% externally without the 10 KB label.
+Loses: sao +54%, ooffice +49%, x-ray +28%, mr +1.5% (binary/high-entropy). **The 2026-10-31 figures of `x-ray`,
+`sao` and `ooffice` are NOT reproduced by the current pipeline (+20 %, +6.5 %, +6 %) and the coder is not the
+cause** (`--coder 32`: x-ray 5.918, sao 9.155; `--reset-every 0`, F32 and `--shuffle off --delta off` do not
+recover them either; `binary-files-check.csv`); not bisected. Check E4 (6 of 12 against the best public CM
+compressor) was not re-run.
+Older evidence (2026-10-31 binary): `data/benchmark/results/dual-backbone-benchmark.md`, `.csv`.
 
 ### RWKV-only Benchmark (19 files, 10KB Q8) [MEASURED: 2026-10-30]
 Raw CSV: `data/benchmark/results/actual-compression-benchmark.csv`.
@@ -433,7 +460,10 @@ not the runtime (`data/benchmark/results/kaggle-fullsize/mamba-length-collapse-2
 Mitigation shipped (R-108): the backbone state is reset every 4096 tokens by default for the Mamba family and the
 period is in the AZTH header (`--reset-every N`, 0 = off); it gives 0.9950 bpb on enwik8 100 KB (vs 1.6327) and wins all five whole industry files
 again (apache 0.185 vs brotli 0.313, facturae 0.248 vs 0.395, UBL 0.235 vs 0.247, syslog 0.245 vs 0.379, openssh
-0.202 vs 0.359) at zero extra compute. Verified on the T4 tier (Kaggle, 56570a1): enwik8 curve 0.9648 (10 KB),
+0.202 vs 0.359) at zero extra compute. With the 64-bit coder (MEASURED 2026-12-04, local Q8, roundtrip 5/5,
+`reference-tables-r124-2026-12-04/industry-whole-files.csv`): **apache 0.1534, facturae 0.2159, UBL 0.2040,
+syslog 0.2182, openssh 0.1753** (-11 % to -17 % in bytes; -51 %, -45 %, -17 %, -42 %, -51 % against brotli-11;
+E2 not re-run: paq8px was 27-41 % smaller than Mamba on such files with the old coder). Verified on the T4 tier (Kaggle, 56570a1): enwik8 curve 0.9648 (10 KB),
 1.0372 (50 KB), 0.9925 (100 KB), 0.9697 (500 KB), 0.9781 (1 MB), 0.9998 (2 MB) — 2.2x smaller than xz/brotli at 2 MB;
 industry whole files facturae 0.241, UBL 0.239, apache 0.185, syslog 0.245, openssh 0.201. Every headline Redukt figure is a 10 KB window inside the
 regime where the backbone still works. RWKV throughput: 60-69 tok/s. Mamba: ~15-34 tok/s (2026-10-31 binary).
@@ -473,8 +503,10 @@ Aggregate gain ~9x per machine over the 34 tok/s start, but per-vCPU efficiency 
 See "Commercial Target". Next lever: host pipeline of the plugin lockstep (R-110), then GPU batch kernels.
 The idle re-measurement (12 files = 75,398 tokens; 32 files = 198,844 tokens) and an independent review confirmed the BPB
 gates exactly and batch-vs-single identity (N=1,2,3, both directions). `redukt api` has byte-for-byte parity with the CLI
-(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-03, after R-124: 326 unit + 3 lint + 6 integration, and all 20 + 2 integration tests with real
-weights; before R-124 the same day: 324 unit; 2026-11-16: 319 unit; before, 2026-11-14): 318 unit + 3 lint +
+(sha256 API == CLI on enwik8 10 KB Q8); it is single-threaded (one request at a time). Tests (2026-12-04, after R-118: 329 unit + 3 lint + 6 integration, also with `REDUKT_NO_SIMD=1` and on Linux,
+and 14 + 2 + 7 ignored tests with real weights; the integration tests find the binary through
+`CARGO_BIN_EXE_redukt`; 2026-12-03, after R-124: 326 unit + 3 lint + 6 integration, and all 20 + 2 integration
+tests with real weights; before R-124 the same day: 324 unit; 2026-11-16: 319 unit; before, 2026-11-14): 318 unit + 3 lint +
 5 integration (+ 6 / 15 ignored; all ignored integration tests pass with real weights, 07-legacy-fixes §11).
 Status: R-098/R-099/R-100 done; R-102 GCP verified locally in a container (not deployed on real GCP); R-103 CUDA FFI v2
 validated on Kaggle T4 (3a2e8be: roundtrip, BPB == CPU, batch 1,117 tok/s, ~2% of the state-bandwidth

@@ -1,0 +1,48 @@
+commit f9888392a3972bad7629081d15fed9d6e4da6faf
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) CPU @ 2.20GHz
+Thread(s) per core:                      2
+avx2 1 avx512f 0
+rustc 1.100.1 (20ddd0171 2026-11-25)
+test result: ok. 329 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 1.00s
+
+     Running tests/api_parity.rs (target/release/build/redukt/940b750bea24d988/out/api_parity-940b750bea24d988)
+--
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/libm_lint.rs (target/release/build/redukt/740d5028d9f5d58e/out/libm_lint-740d5028d9f5d58e)
+--
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/roundtrip.rs (target/release/build/redukt/0f0fe23664518750/out/roundtrip-0f0fe23664518750)
+--
+test golden_fixtures_are_pinned ... FAILED
+test golden_reference_determinism ... ignored
+test linux_reference_archives_match ... ignored
+--
+thread 'golden_fixtures_are_pinned' (673) panicked at tests/roundtrip.rs:286:92:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+test result: FAILED. 5 passed; 1 failed; 14 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--test roundtrip`
+  [FAIL] cargo test --release         -              4 suites            B 
+  [FAIL] cargo test, REDUKT_NO_SIMD=1 -              4 suites            B 
+  [PASS] golden fixture               golden.rdkt    --quant f32        29 B 0b1cc3ddc40a6bd6
+  [PASS] golden fixture               golden-coder32.rdkt --quant f32 --coder 32 33 B be14e088b9924072
+  [PASS] golden fixture decodes       golden.rdkt    -                  29 B 0b1cc3ddc40a6bd6
+  [PASS] golden fixture decodes       golden-coder32.rdkt -                  33 B be14e088b9924072
+  [PASS] golden fixture decodes       golden.azth    -                  33 B b8719bf8d1ac6a7e
+  [PASS] windows == linux             enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] roundtrip                    enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] windows == linux             enwik8.10k     f32                1180 B f1bdf91d3cba1288
+  [PASS] roundtrip                    enwik8.10k     f32                1180 B f1bdf91d3cba1288
+  [PASS] windows == linux             enwik8.100k    q8                 12334 B 7172a652bd9d57a1
+  [PASS] roundtrip                    enwik8.100k    q8                 12334 B 7172a652bd9d57a1
+  [PASS] scalar tier == simd tier     enwik8.10k     q8 NO_SIMD         1184 B 3be9661a7b467a8b
+  [PASS] scalar decodes simd          enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] simd decodes scalar          enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] windows archive decodes      enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+
+15/17 checks passed; DONE in 33.7 min

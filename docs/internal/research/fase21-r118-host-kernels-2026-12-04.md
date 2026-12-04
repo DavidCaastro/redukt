@@ -1,0 +1,237 @@
+# Fase 21, R-118 — host probability kernels, and the open items of R-124 — 2026-12-04
+
+> Continues `fase21-r124-wide-coder-2026-12-03.md` and `fase21-r117-part2-2026-12-03.md`. The owner answered the
+> report of 2026-12-03 with "proceed with everything": read here as (a) close what R-124 left unverified, (b) do
+> R-118, and (c) keep the phase open, with its stop rule evaluated after R-119 + R-121 instead of after R-119 alone
+> (that reading of (c) is the author's, recorded so that the owner can correct it).
+> Labels: MEASURED, DERIVED (arithmetic on measured values), CODE (read in the source), PROJECTED, HYPOTHESIS.
+> Raw data: `data/benchmark/results/reference-tables-r124-2026-12-04/`, `linux-gate-r124/`,
+> `short-message-bench/run-2/`, `fase21-host-split-t4/run-2/`.
+
+## 0. Result first — weak points before anything else
+
+1. **R-118 is a host-only gain and the host is not the wall on CPU.** Host thread time per token-stream fell from
+   1.49 to 0.92 ms (1 stream) with byte-identical archives, but Phase A was 7-10 % of the CPU lockstep wall-clock
+   and is now about 5 %: the CPU tier gains 3-4 % at most, below what this thermally limited laptop can resolve.
+   The gain only matters on the GPU tier (section 3).
+2. **One softmax could not be removed.** The CDF needs the f64 exponential and the CM update the f32 one; sharing
+   them changes the coded stream. What was removed is the work around them. Three sequential sums over 50,280
+   entries remain (their order is part of the stream): about 0.15 ms per token-stream that no identical-output
+   change can touch.
+3. **The 12-file table is not reproduced on the binary files, and R-124 is not the cause.** `x-ray` is +20 %,
+   `sao` +6.5 % and `ooffice` +6 % against the Mamba figures of 2026-10-31. The coder accounts for -0.65 % and
+   +0.83 % on `x-ray` and `sao`; the state reset, Q8 and the automatic shuffle / delta do not explain the rest
+   either (section 5). The 2026-10-31 figures of those files were stale before this work; not bisected.
+4. **R-124 costs bytes on one file**: `sao` (high-entropy binary, already expanding) is 0.83 % larger with the
+   64-bit coder and its 2^28 CDF total than with the old coder. Every other file measured is smaller.
+5. **gzip count drops from 10 to 9 of 12** on the 10 KB table (`x-ray` is now level with gzip -9, +0.1 %); the
+   count against brotli -11 stays at 8 of 12.
+6. The Linux gate ran on one Linux host (Kaggle Xeon, AVX2, no AVX-512). ARM is still not measured.
+7. The short-message comparison against primed context-mixing compressors (check E3) was not re-run; only the
+   Redukt side moved (section 6).
+
+## 1. R-118 — what changed (CODE)
+
+`code_step` (Phase A of the lockstep, and the same sequence in single-file compress / decompress and in `redukt api`)
+runs, per token and stream: CM biases, combine, **CDF** (f64 softmax + quantization), coder, **f32 softmax**, CM
+update. R-117 measured the two softmaxes at 64-77 % of the host thread time.
+
+| Change | Where | Why the output is identical |
+|---|---|---|
+| f64 exponential of the CDF four lanes at a time (AVX2): `NumericContract::exp_shifted_into` | `src/domain/fmath.rs` | same operations in the same order as `exp_f64` (separate multiply and add, no fusion); a group with a lane outside the main path (|x| < 2^-54, |x| >= 512, infinity, NaN) goes to the scalar function; the legacy-libm contract stays scalar |
+| CDF built straight from the exponentials: `Cdf::from_exps_total` replaces "normalize to a `Vec<f32>`, then `from_probs_total`" | `src/domain/coder.rs` | same f64 -> f32 -> f64 conversions and the same rounding; the two sums keep their element order; the rounding error still goes to the last of the largest frequencies |
+| Frequency quantization in AVX2 (`freqs_avx2`) | `src/domain/coder.rs` | truncation of values in [0.5, 2^31) is the same in `cvttpd2dq` and in the scalar cast; used only when both sums are finite and positive |
+| No per-token vectors: thread-local scratch for the exponentials, the CDF buffer of the last dropped `Cdf` is reused | `codec.rs`, `coder.rs` | memory only |
+| f32 exponential of the CM softmax eight lanes at a time with the existing `fast_exp_ps` | `src/domain/tensor.rs` | `fast_exp_ps` was already tested bit-identical to `portable_expf`; a group holding a NaN goes to the scalar function; the sum keeps its order |
+
+`REDUKT_NO_SIMD=1` and non-x86 targets take the scalar loops (same results). Tests added: slice exponentials
+against the scalar functions on 40,003 and 20,011 values including every special input and odd lengths;
+`from_exps_total` against the old two-step construction on 60 cases x 3 totals (ties for the maximum, zeros,
+vocabularies of 1 to 50,280); `host_kernel_timing` (ignored) is the micro-benchmark used below.
+
+Two things measured on the way (MEASURED, micro-benchmark, one 50,280-entry step, one thread):
+
+| Kernel | ms |
+|---|---|
+| f64 exponential, scalar loop | 0.26-0.30 |
+| f64 exponential, AVX2 with `vpgatherqq` for the table | 0.285 (no gain) |
+| f64 exponential, AVX2 with scalar table loads (kept) | 0.16-0.19 |
+| `cdf_from_logits`, before | 0.665 |
+| `cdf_from_logits`, exponential vectorized only | 0.51 |
+| `cdf_from_logits`, + quantization vectorized | 0.39 |
+| `cdf_from_logits`, + CDF buffer reused (final) | 0.31-0.37 |
+| `softmax_into`, final (0.53 before, product timer) | 0.10-0.17 |
+| one sequential f64 sum of 50,280 terms | 0.046-0.055 |
+
+The exponential was a quarter of the CDF cost, not most of it: half was the quantization pass and the four
+allocations. The gather instruction is no faster than scalar loads here (and it is the instruction slowed by
+the gather-data-sampling microcode mitigation on older Xeons — REPORTED, not measured), so it is not used.
+
+## 2. R-118 — measured on the laptop (MEASURED)
+
+i5-1235U, thermally limited, maxperf build, Mamba-130M Q8, 64-bit coder. Thread milliseconds per token-stream
+("host phases" line). "Before" is the binary of commit 6705326; before / after runs alternated.
+
+| Run | biases | combine | cdf | softmax | update | Total |
+|---|---|---|---|---|---|---|
+| enwik8 10 KB, 1 stream, before (2 runs) | 0.147 / 0.140 | 0.064 / 0.059 | 0.643 / 0.629 | 0.537 / 0.523 | 0.120 / 0.119 | **1.511 / 1.469** |
+| same, softmax only vectorized (2 runs) | 0.145 / 0.138 | 0.062 / 0.058 | 0.643 / 0.624 | 0.187 / 0.179 | 0.124 / 0.120 | 1.161 / 1.120 |
+| same, final (1 run) | 0.153 | 0.064 | **0.400** | **0.182** | 0.119 | **0.917** |
+| 4 files x 10 KB, 4 streams, final | 0.221 | 0.115 | 0.411 | 0.184 | 0.133 | 1.065 |
+| 12 files x 10 KB, 12 streams, final | 0.423 | 0.250 | 0.490 | 0.212 | 0.216 | 1.591 |
+| 12 x enwik8 10 KB, 12 streams, 2026-12-03 (before) | 0.502 | 0.310 | 1.087 | 0.780 | 0.247 | 2.927 |
+| 5 whole industry files, 5 streams, final | 0.300 | 0.144 | 0.523 | 0.231 | 0.169 | 1.369 |
+
+- Host thread time: **1.49 -> 0.92 ms (1.62x) with one stream; 2.93 -> 1.59 ms (1.84x) with twelve** (the
+  twelve-stream rows are different files on different days: indicative).
+- The two softmaxes went from 78 % of the host time to 63 %; with twelve streams the CM buffers (biases +
+  combine + update, 0.89 ms) are now larger than the softmaxes (0.70 ms).
+- Lockstep wall-clock on CPU: Phase A is 20.2 s of 428.2 s (4.7 %) on the 12-file batch, against 6.6 % on
+  2026-12-03. Aggregate tok/s in the alternated single-stream runs: 68.4 / 74.9 after against 68.7 / 69.7 before
+  — inside the noise of this machine.
+
+Gates (all MEASURED on the final build):
+
+| Gate | Result |
+|---|---|
+| Same sha256 before / after | enwik8, dickens, facturae, apache (10 KB, Q8): 4/4 |
+| batch == single | enwik8 10 KB: same sha256 alone and in the batch of 4 |
+| SIMD tier == scalar tier (`REDUKT_NO_SIMD=1`) | 4/4 same sha256 |
+| Roundtrip | 4/4 (archives of the old binary decoded by the new one), 12/12 on the 10 KB table |
+| Unit / lint / integration | 329 + 3 + 6, also with `REDUKT_NO_SIMD=1` |
+| Ignored tests with real weights | 14 (`roundtrip.rs`: goldens, Linux references with `--coder 32`, scalar tier, F32, contracts) + 2 (`api_parity.rs`) + 7 unit |
+| Linux (section 4) | same sha256 as Windows, scalar and SIMD tiers |
+
+## 3. R-118 on the T4 tier
+
+NOT MEASURED YET. Kernel `fase21-host-split` version 2 (commit ecd8bdd) is running on Kaggle: the run-1
+configurations again, plus the enwik8 scale curve through the plugin with the 64-bit coder. PROJECTED from run 1
+and the laptop ratio (host thread time x 0.54 with twelve streams): Phase A 0.742 -> about 0.40 ms of wall per
+token-stream, total 1.789 -> about 1.45 ms, 559 -> about 690 tok/s (1.23x). This section is replaced by the
+measurement when the kernel finishes.
+
+## 4. Windows == Linux with the 64-bit coder (MEASURED) — closes the open gate of R-124
+
+Kaggle CPU kernel `notebooks/r124-linux-gate.py`: Linux x86-64, Xeon 2.2 GHz (4 vCPU, AVX2, no AVX-512), rustc
+1.100.1, commit ecd8bdd (R-118 included). Raw: `data/benchmark/results/linux-gate-r124/`.
+
+| Check | Result |
+|---|---|
+| `golden.rdkt` (64-bit coder) and `golden-coder32.rdkt` reproduced on Linux | byte-identical (2/2) |
+| The three golden fixtures decode on Linux | 3/3 |
+| enwik8 10 KB Q8, Linux sha256 == Windows | `3be9661a…`, 1,184 B |
+| enwik8 10 KB F32 | `f1bdf91d…`, 1,180 B |
+| enwik8 100 KB Q8 | `7172a652…`, 12,334 B |
+| Roundtrip of the three on Linux | 3/3 |
+| Scalar tier on Linux (`REDUKT_NO_SIMD=1`) writes the same archive; each tier decodes the other | 3/3 |
+| A Windows-written archive (embedded in the kernel) decodes on Linux | yes |
+| Unit + lint tests on Linux, with and without SIMD | 329 + 3 pass (the AVX2 identity tests of R-118 on a second CPU family) |
+
+Three runs. Run 1 (ecd8bdd): every product check passed; the `cargo test` rows failed because five integration
+tests looked for the binary next to the test executable, which Cargo on that host places elsewhere
+(`target/release/build/redukt/<hash>/out/`). They now use `CARGO_BIN_EXE_redukt` (f988839). Run 2 (f988839):
+`golden_fixtures_are_pinned` failed because the new fixtures were ignored by `*.rdkt` and missing from the commit —
+a real defect of f988839 for any clean checkout, fixed in 8d5a067. Run 3 (8d5a067): **17 of 17 checks**, including
+329 + 3 + 6 tests with and without SIMD.
+
+The two 10 KB archives written on Linux are now fixtures (`data/test-fixtures/linux-x86_64/enwik8.10k.{q8,f32}.rdkt`);
+`linux_reference_archives_match` requires a default compress on the current machine to equal them byte for byte
+(passes on Windows, 2026-12-04).
+
+## 5. Reference tables re-measured with the 64-bit coder (MEASURED)
+
+Local, Windows, Mamba-130M Q8 (the product default), reset 4096, lockstep batches; real archives, roundtrip
+verified. Raw: `data/benchmark/results/reference-tables-r124-2026-12-04/`.
+
+### 12 files, first 10,240 bytes
+
+| File | Archive | bpb | Mamba bpb 2026-10-31 | brotli -11 | vs brotli | vs gzip -9 |
+|---|---|---|---|---|---|---|
+| apache-access.log | 235 B | **0.1836** | 0.2164 | 0.4664 | -60.6 % | -66.4 % |
+| samba | 329 B | **0.2570** | 0.2711 | 2.2200 | -88.4 % | -91.1 % |
+| facturae-batch.xml | 470 B | **0.3672** | 0.3891 | 0.8904 | -58.8 % | -65.7 % |
+| ubl-invoice-batch.xml | 543 B | **0.4242** | 0.4461 | 0.8880 | -52.2 % | -61.2 % |
+| nci | 730 B | **0.5703** | 0.6094 | 0.7344 | -22.3 % | -39.0 % |
+| dickens | 803 B | **0.6273** | 0.6523 | 2.7784 | -77.4 % | -82.7 % |
+| enwik8 | 1,184 B | **0.9250** | 0.9609 | 2.3520 | -60.7 % | -68.9 % |
+| mozilla | 2,430 B | 1.8984 | 1.9383 | 2.0208 | -6.1 % | -20.0 % |
+| mr | 3,083 B | 2.4086 | 2.4430 (RWKV 2.3912) | 2.3728 | +1.5 % | -13.4 % |
+| ooffice | 5,245 B | 4.0977 | 3.8539 (RWKV 3.7504) | 2.7424 | +49.4 % | +40.8 % |
+| x-ray | 7,526 B | 5.8797 | 4.8867 | 4.5920 | +28.0 % | +0.1 % |
+| sao | 11,815 B | 9.2305 | 8.6656 | 5.9880 | +54.1 % | +44.5 % |
+
+Wins 8 of 12 against brotli -11 (unchanged), 9 of 12 against gzip -9 (was 10); mean margin on the eight wins
+**-53.3 %** (was -50.5 %). It is still a 10 KB-window figure and must be quoted with that label; check E4 (6 of 12
+against the best public context-mixing compressor) was not re-run.
+
+The 2026-10-31 column was measured with an older binary (F32, no state reset, 32-bit coder, RWKV on two files),
+so the differences mix several changes. On the text, XML and log files the gain (-3.7 % to -15.2 %) is consistent
+with R-124. On the binary files it is not a coder effect:
+
+| File | Configuration | Archive | bpb |
+|---|---|---|---|
+| x-ray | default (Q8, reset 4096, 64-bit coder) | 7,526 B | 5.8797 |
+| x-ray | `--coder 32` | 7,575 B | 5.9180 |
+| x-ray | `--reset-every 0`, Q8 / F32 | 7,370 / 7,368 B | 5.7578 / 5.7562 |
+| x-ray | `--shuffle off --delta off` | 7,342 B | 5.7359 |
+| x-ray | Mamba F32, binary of 2026-10-31 | (6,255 B) | 4.8867 |
+| sao | default | 11,815 B | 9.2305 |
+| sao | `--coder 32` | 11,718 B | 9.1547 |
+| sao | `--reset-every 0`, Q8 / F32 | 11,896 / 11,792 B | 9.2937 / 9.2125 |
+| sao | Mamba F32, binary of 2026-10-31 | (11,092 B) | 8.6656 |
+
+No current option reproduces the 2026-10-31 figures of `x-ray` and `sao`: the pipeline changed between that
+binary and R-108 in a way that costs 6-20 % on these two files, and it was not noticed because they are losses
+either way. Not bisected (out of the phase's scope: text only). `sao` is the one file where the 64-bit coder is
+worse than the 32-bit one (+0.83 %): its tokens are badly predicted, which is the case the larger CDF total
+penalizes (`fase21-r124-wide-coder-2026-12-03.md`, section 3).
+
+### Five whole industry files (local CRLF copies)
+
+| File | Size | Archive | bpb | 32-bit coder (2026-11-10) | Change | brotli -11 | vs brotli |
+|---|---|---|---|---|---|---|---|
+| apache-access.log | 171,239 | 3,284 B | **0.1534** | 0.1850 | -17.1 % | 0.3132 | **-51.0 %** |
+| facturae-batch.xml | 39,384 | 1,063 B | **0.2159** | 0.2484 | -13.1 % | 0.3951 | **-45.3 %** |
+| ubl-invoice-batch.xml | 83,260 | 2,123 B | **0.2040** | 0.2348 | -13.1 % | 0.2470 | **-17.4 %** |
+| linux-syslog.log | 216,485 | 5,904 B | **0.2182** | 0.2453 | -11.1 % | 0.3789 | **-42.4 %** |
+| openssh-auth.log | 225,216 | 4,935 B | **0.1753** | 0.2015 | -13.0 % | 0.3592 | **-51.2 %** |
+
+Roundtrip 5/5 (one lockstep batch of five, both directions). brotli -11 on the same bytes from `competitors-fullsize-2026-11-01.csv`. The warning of check E2 stands:
+on logs, JSON and invoices paq8px was 27-41 % smaller than Mamba-130M with the 32-bit coder; an 11-17 % gain
+narrows that gap and does not close it (DERIVED; E2 not re-run).
+
+## 6. Short messages re-measured (MEASURED)
+
+Kaggle CPU kernel `short-message-bench` at commit ecd8bdd: the same 480 messages (6 sources x 5 sizes x 16), same
+19 bytes of framing, roundtrip 24/24. Raw: `data/benchmark/results/short-message-bench/run-2/`.
+
+| Size | `.rdkt` mean, before -> after | Payload mean, before -> after |
+|---|---|---|
+| 128 B | 57.8 -> 52.9 B (-8.4 %) | 38.8 -> 33.9 B (-12.5 %) |
+| 256 B | 74.0 -> 68.5 B (-7.5 %) | 55.0 -> 49.5 B (-10.0 %) |
+| 512 B | 103.4 -> 96.9 B (-6.2 %) | 84.4 -> 77.9 B (-7.6 %) |
+| 1,024 B | 150.1 -> 141.6 B (-5.7 %) | 131.1 -> 122.6 B (-6.5 %) |
+| 2,048 B | 243.7 -> 231.3 B (-5.1 %) | 224.7 -> 212.3 B (-5.5 %) |
+
+- Against brotli -11: **-38 % to -62 %**, 30 of 30 cells (was -41 % to -53 % as quoted in `CLAUDE.md`).
+- Against zstd -19 with a 110 KB same-source dictionary: **20 of 30** cells (was 16); payload alone 27 of 30
+  (was 24). The cells still lost are short Apache and OpenSSH log messages (128 to 1,024 B).
+- The saving is close to a constant 5-6 bytes per message plus 3-5 % of the stream, which is why it weighs most
+  on the shortest messages.
+- Check E3 (primed lpaq1 / paq8px) was not re-run. With the Redukt payload 6-14 % smaller, the E3 ratios move by
+  that much (logs with a same-source primer 2.63 -> about 2.3-2.4, JSON 1.46 -> about 1.3; DERIVED): the
+  conclusions of E3 do not change.
+
+## 7. What this means for the phase
+
+1. R-118 is done in its identical-output form. What is left on the host with identical output is the CM side:
+   five 200 KB buffers are zero-filled and read densely per token although the match, run and word models write
+   a handful of entries (CODE: `match_model.rs:46`, `run_model.rs:22`, `word_model.rs:73`); with twelve streams
+   that side is now 56 % of the host time. It is a candidate follow-up (HYPOTHESIS: 0.3-0.5 ms per token-stream
+   with twelve streams), not done.
+2. R-119 (probability pipeline on the device) buys less than it did yesterday: see section 3.
+3. The stop rule as written ("if CLI tok/s stay flat with N after R-119, the phase stops") is still predicted to
+   fire after R-119 alone, for the reason measured on 2026-12-03: the kernels cost the same per row at every N.
+   Nothing in this document changes that; it only moves the host share.
+4. The Fase 20 verdict stands. R-124 and R-118 together are ratio at zero compute and a faster host; the cost per
+   raw GB on the T4 tier is still two orders of magnitude above the value.

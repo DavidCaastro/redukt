@@ -21,6 +21,9 @@ Redukt is reported twice: the real `.azth` size (15-byte header + 4-byte CRC for
 payload alone (file minus 19 bytes), which is what a compact message framing would cost. The header is a format
 decision, not a model limit, so both numbers matter.
 
+Run 2 (2026-12-04): same messages with the 64-bit range coder of R-124 (same 19 bytes of framing); download
+into `data/benchmark/results/short-message-bench/run-2`.
+
 Outputs (/kaggle/working): short-message-results.csv (per message), short-message-summary.csv (per source and
 size), short-message-report.txt.
 
@@ -45,7 +48,8 @@ import zlib
 
 WORK_DIR = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("shortmsg-out")
 REPO_URL = os.environ.get("REDUKT_REPO", "https://github.com/DavidCaastro/redukt.git")
-REDUKT_REF = os.environ.get("REDUKT_REF", "e932f38")
+REDUKT_REF = os.environ.get("REDUKT_REF", "ecd8bdd")   # run 2: 64-bit coder (R-124); run 1 was e932f38
+ARCHIVE_EXT = ".rdkt"       # ".azth" before 2026-11-16 (run 1)
 SIZES = [128, 256, 512, 1024, 2048]
 PER_CELL = 16
 AZTH_OVERHEAD = 19          # Q8 Mamba, AZTH v5 with RESET_LOG2: 15-byte header + 4-byte CRC-32
@@ -191,8 +195,8 @@ def redukt_batch(repo, redukt, wdir, messages):
            f"--weights {wdir} --no-governor", cwd=repo)
     tail = [ln for ln in r.stderr.splitlines() if "of lockstep" in ln]
     log(f"  redukt batch of {len(messages)} messages: {time.time() - t0:.0f} s  {tail[-1].strip() if tail else ''}")
-    sizes = {n: os.path.getsize(os.path.join(dst, n + ".azth")) for n in messages
-             if os.path.isfile(os.path.join(dst, n + ".azth"))}
+    sizes = {n: os.path.getsize(os.path.join(dst, n + ARCHIVE_EXT)) for n in messages
+             if os.path.isfile(os.path.join(dst, n + ARCHIVE_EXT))}
     back = os.path.join(WORK_DIR, "msg_back")
     shutil.rmtree(back, ignore_errors=True)
     os.makedirs(back)
@@ -201,7 +205,7 @@ def redukt_batch(repo, redukt, wdir, messages):
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     for n in sample:
-        shutil.copy(os.path.join(dst, n + ".azth"), tmp)
+        shutil.copy(os.path.join(dst, n + ARCHIVE_EXT), tmp)
     sh(f"{redukt} decompress --input-dir '{tmp}' --output-dir '{back}' --jobs 24 --weights {wdir} --no-governor",
        cwd=repo, check=False)
     good = sum(1 for n in sample if os.path.isfile(os.path.join(back, n))

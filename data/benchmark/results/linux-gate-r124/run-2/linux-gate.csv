@@ -1,0 +1,18 @@
+check,file,config,bytes,sha256,expected_sha256,result,seconds
+cargo test --release,-,4 suites,,,,FAIL,85.1
+"cargo test, REDUKT_NO_SIMD=1",-,4 suites,,,,FAIL,0.0
+golden fixture,golden.rdkt,--quant f32,29,0b1cc3ddc40a6bd6c8e0982171fb233c07cb95e3660f5b224333a87eac2f7cd1,0b1cc3ddc40a6bd6c8e0982171fb233c07cb95e3660f5b224333a87eac2f7cd1,PASS,1.3
+golden fixture,golden-coder32.rdkt,--quant f32 --coder 32,33,be14e088b992407280fdde8435801f50fc29595590922da961c775fc124d5cf2,be14e088b992407280fdde8435801f50fc29595590922da961c775fc124d5cf2,PASS,1.3
+golden fixture decodes,golden.rdkt,-,29,0b1cc3ddc40a6bd6c8e0982171fb233c07cb95e3660f5b224333a87eac2f7cd1,,PASS,0.0
+golden fixture decodes,golden-coder32.rdkt,-,33,be14e088b992407280fdde8435801f50fc29595590922da961c775fc124d5cf2,,PASS,0.0
+golden fixture decodes,golden.azth,-,33,b8719bf8d1ac6a7ed3426981ccb859f53f195023af7d869000fbb294bdb8fc0d,,PASS,0.0
+windows == linux,enwik8.10k,q8,1184,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,PASS,56.7
+roundtrip,enwik8.10k,q8,1184,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,,PASS,0.0
+windows == linux,enwik8.10k,f32,1180,f1bdf91d3cba12882d18442fcbf04a0506f91fec9550fc49864f7113d65c880b,f1bdf91d3cba12882d18442fcbf04a0506f91fec9550fc49864f7113d65c880b,PASS,95.0
+roundtrip,enwik8.10k,f32,1180,f1bdf91d3cba12882d18442fcbf04a0506f91fec9550fc49864f7113d65c880b,,PASS,0.0
+windows == linux,enwik8.100k,q8,12334,7172a652bd9d57a1e184c5ae88700f71014a4c8c2530ce8a862869a98f385cb5,7172a652bd9d57a1e184c5ae88700f71014a4c8c2530ce8a862869a98f385cb5,PASS,414.2
+roundtrip,enwik8.100k,q8,12334,7172a652bd9d57a1e184c5ae88700f71014a4c8c2530ce8a862869a98f385cb5,,PASS,0.0
+scalar tier == simd tier,enwik8.10k,q8 NO_SIMD,1184,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,PASS,282.7
+scalar decodes simd,enwik8.10k,q8,1184,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,,PASS,0.0
+simd decodes scalar,enwik8.10k,q8,1184,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,,PASS,0.0
+windows archive decodes,enwik8.10k,q8,1184,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414,PASS,0.0

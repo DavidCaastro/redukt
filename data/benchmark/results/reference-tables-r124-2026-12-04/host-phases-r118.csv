@@ -1,0 +1,11 @@
+run,build,streams,tokens,biases_ms,combine_ms,cdf_ms,coder_ms,softmax_ms,update_ms,host_total_ms,agg_tok_s
+enwik8-10k compress,before (6705326) run 1,1,3611,0.147,0.064,0.643,0.001,0.537,0.120,1.511,68.7
+enwik8-10k compress,before (6705326) run 2,1,3611,0.140,0.059,0.629,0.000,0.523,0.119,1.469,69.7
+enwik8-10k compress,softmax vectorized only run 1,1,3611,0.145,0.062,0.643,0.001,0.187,0.124,1.161,68.4
+enwik8-10k compress,softmax vectorized only run 2,1,3611,0.138,0.058,0.624,0.001,0.179,0.120,1.120,74.9
+enwik8-10k compress,final (ecd8bdd),1,3611,0.153,0.064,0.400,0.001,0.182,0.119,0.917,74.4
+4 files x 10k compress,final (ecd8bdd),4,14881,0.221,0.115,0.411,0.000,0.184,0.133,1.065,135.3
+4 files x 10k compress REDUKT_NO_SIMD=1,final (ecd8bdd),4,14881,0.227,0.122,0.779,0.000,0.341,0.147,1.618,53.3
+12 files x 10k compress,final (ecd8bdd),12,77221,0.423,0.250,0.490,0.001,0.212,0.216,1.591,180.3
+5 whole industry files compress,final (ecd8bdd),5,290112,0.300,0.144,0.523,0.001,0.231,0.169,1.369,81.7
+12 x enwik8 10k compress (2026-12-03),before (5c4fa90),12,36468,0.502,0.310,1.087,0.001,0.780,0.247,2.927,158.4

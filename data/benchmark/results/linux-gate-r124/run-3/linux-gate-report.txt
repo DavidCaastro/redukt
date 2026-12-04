@@ -1,0 +1,38 @@
+commit 8d5a06703fc8776db8d4899477152b4799aa4780
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) CPU @ 2.20GHz
+Thread(s) per core:                      2
+avx2 1 avx512f 0
+rustc 1.100.1 (20ddd0171 2026-11-25)
+test result: ok. 329 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.96s
+
+     Running tests/api_parity.rs (target/release/build/redukt/940b750bea24d988/out/api_parity-940b750bea24d988)
+--
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/libm_lint.rs (target/release/build/redukt/740d5028d9f5d58e/out/libm_lint-740d5028d9f5d58e)
+--
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/roundtrip.rs (target/release/build/redukt/0f0fe23664518750/out/roundtrip-0f0fe23664518750)
+--
+test result: ok. 6 passed; 0 failed; 14 ignored; 0 measured; 0 filtered out; finished in 0.01s
+  [PASS] cargo test --release         -              4 suites            B 
+  [PASS] cargo test, REDUKT_NO_SIMD=1 -              4 suites            B 
+  [PASS] golden fixture               golden.rdkt    --quant f32        29 B 0b1cc3ddc40a6bd6
+  [PASS] golden fixture               golden-coder32.rdkt --quant f32 --coder 32 33 B be14e088b9924072
+  [PASS] golden fixture decodes       golden.rdkt    -                  29 B 0b1cc3ddc40a6bd6
+  [PASS] golden fixture decodes       golden-coder32.rdkt -                  33 B be14e088b9924072
+  [PASS] golden fixture decodes       golden.azth    -                  33 B b8719bf8d1ac6a7e
+  [PASS] windows == linux             enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] roundtrip                    enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] windows == linux             enwik8.10k     f32                1180 B f1bdf91d3cba1288
+  [PASS] roundtrip                    enwik8.10k     f32                1180 B f1bdf91d3cba1288
+  [PASS] windows == linux             enwik8.100k    q8                 12334 B 7172a652bd9d57a1
+  [PASS] roundtrip                    enwik8.100k    q8                 12334 B 7172a652bd9d57a1
+  [PASS] scalar tier == simd tier     enwik8.10k     q8 NO_SIMD         1184 B 3be9661a7b467a8b
+  [PASS] scalar decodes simd          enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] simd decodes scalar          enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+  [PASS] windows archive decodes      enwik8.10k     q8                 1184 B 3be9661a7b467a8b
+
+17/17 checks passed; DONE in 31.7 min

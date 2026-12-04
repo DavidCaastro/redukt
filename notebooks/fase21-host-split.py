@@ -15,6 +15,11 @@ decompress at N = 12 and 128, N = 128 again without the plugin timer (control), 
 and the CPU Q8 lockstep on the same host. Gates re-checked because the plugin source changed: batch == single
 sha256 and batch roundtrip.
 
+Run 2 (2026-12-04, commit of R-118): the same runs after the host kernels were vectorized (the archives are
+byte-identical, so every gate is re-checked on the plugin path with the 64-bit coder of R-124), plus the enwik8
+scale curve through the plugin with the new coder (10 KB to 1 MB in one lockstep batch with roundtrip, 2 MB
+alone): `curve.csv`. Download run 2 into `fase21-host-split-t4/run-2`.
+
 Launch (repo root, after scripts/kaggle-setup.sh):
     cp notebooks/fase21-host-split.py notebooks/fase21-host-split/
     python -m kaggle kernels push -p notebooks/fase21-host-split
@@ -35,7 +40,11 @@ import sys
 import time
 
 REPO_URL = os.environ.get("REDUKT_REPO", "https://github.com/DavidCaastro/redukt.git")
-REDUKT_REF = os.environ.get("REDUKT_REF", "5c4fa90")   # timers in the plugin path + REDUKT_GPU_TIMING
+REDUKT_REF = os.environ.get("REDUKT_REF", "ecd8bdd")   # R-118 host kernels (run 1 was 5c4fa90)
+CURVE = [("enwik8.10k", 10_240), ("enwik8.50k", 51_200), ("enwik8.100k", 102_400), ("enwik8.500k", 512_000),
+         ("enwik8.1m", 1_048_576)]
+CURVE_TAIL = ("enwik8.2m", 2_097_152)
+CURVE_ROWS = []
 WORK_DIR = "/kaggle/working" if os.path.isdir("/kaggle/working") else os.path.abspath("host-split-out")
 ENWIK8_URL = "http://mattmahoney.net/dc/enwik8.zip"
 T_START = time.time()
@@ -80,6 +89,11 @@ def flush():
         w.writerows(ROWS)
     with open(os.path.join(WORK_DIR, "host-split-report.txt"), "w") as f:
         f.write("\n".join(REPORT) + "\n")
+    if CURVE_ROWS:
+        with open(os.path.join(WORK_DIR, "curve.csv"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(CURVE_ROWS[0]))
+            w.writeheader()
+            w.writerows(CURVE_ROWS)
 
 
 # ---------------------------------------------------------------- setup
@@ -123,6 +137,10 @@ def setup():
     os.makedirs(batch, exist_ok=True)
     for i in range(128):
         open(os.path.join(batch, f"w{i:03d}.10k"), "wb").write(blob[i * 700_000:i * 700_000 + 10_240])
+    for d, items in (("curve", CURVE), ("curve2m", [CURVE_TAIL])):
+        os.makedirs(os.path.join(data, d), exist_ok=True)
+        for name, size in items:
+            open(os.path.join(data, d, name), "wb").write(blob[:size])
     return repo, os.path.join(exe_dir, "redukt"), wdir, batch
 
 
@@ -222,6 +240,48 @@ def single_check(ctx, src, batch_out, count):
     return f"batch==single {sum(same)}/{len(same)} ({'PASS' if same and all(same) else 'FAIL'})"
 
 
+def curve_rows(src, archives, back, row):
+    """One line per file of a curve batch: archive size, bpb, sha256 and (when decoded) the roundtrip."""
+    for f in sorted(os.listdir(src), key=lambda n: os.path.getsize(os.path.join(src, n))):
+        hit = [os.path.join(archives, g) for g in os.listdir(archives) if g.startswith(f + ".")]
+        if len(hit) != 1:
+            log(f"    {f}: no archive")
+            continue
+        size, arch = os.path.getsize(os.path.join(src, f)), os.path.getsize(hit[0])
+        rt = "not run"
+        if back:
+            restored = os.path.join(back, f)
+            same = os.path.isfile(restored) and sha(restored) == sha(os.path.join(src, f))
+            rt = "PASS" if same else "FAIL"
+        CURVE_ROWS.append(dict(file=f, input_bytes=size, archive_bytes=arch, bpb=f"{arch * 8 / size:.4f}",
+                               sha256=sha(hit[0]), roundtrip=rt, streams=row["streams"], tok_s=row["tok_s"]))
+        log(f"    {f:14s} {size:>9} -> {arch:>8} B  {arch * 8 / size:.4f} bpb  roundtrip {rt}")
+    flush()
+
+
+def curve(ctx, out):
+    section("6. enwik8 scale curve through the plugin, 64-bit coder (R-124)")
+    data = os.path.join(WORK_DIR, "data")
+    src = os.path.join(data, "curve")
+    c = measure(ctx, "t4-curve-compress", "compress", src, out("curve"), len(CURVE), backbone="plugin",
+                gpu_timer=False, note="10 KB to 1 MB prefixes in one batch")
+    if c["note"].startswith("FAILED"):
+        return
+    d = measure(ctx, "t4-curve-decompress", "decompress", out("curve"), out("curve_back"), len(CURVE),
+                gpu_timer=False)
+    d["note"] = roundtrip_note(src, out("curve_back"))
+    log(f"    {d['note']}")
+    curve_rows(src, out("curve"), out("curve_back"), c)
+    if time.time() - T_START > 5.5 * 3600:
+        log("    2 MB point skipped: time guard")
+        return
+    src2 = os.path.join(data, "curve2m")
+    c2 = measure(ctx, "t4-curve-compress-2m", "compress", src2, out("curve2m"), 1, backbone="plugin",
+                 gpu_timer=False, note="2 MB prefix alone, compress only")
+    if not c2["note"].startswith("FAILED"):
+        curve_rows(src2, out("curve2m"), None, c2)
+
+
 def main():
     repo, redukt, wdir, batch = setup()
     ctx = (repo, redukt, wdir)
@@ -257,6 +317,8 @@ def main():
     measure(ctx, "cpu-q8-compress-n4", "compress", subset(batch, 4, "cpu"), out("cpu4"), 4, backbone="mamba",
             quant="q8")
     measure(ctx, "cpu-q8-compress-n12", "compress", srcs[12], out("cpu12"), 12, backbone="mamba", quant="q8")
+    flush()
+    curve(ctx, out)
     log(f"\nDONE in {(time.time() - T_START) / 60:.1f} min")
     flush()
 

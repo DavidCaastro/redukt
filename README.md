@@ -42,7 +42,7 @@ Binary inputs can be preprocessed with E8E9, byte-plane shuffle and delta coding
 Input → Tokenize → [Mamba-130M | RWKV-7 + CM ensemble + adaptive mixer] → Arithmetic Coder → .rdkt
 ```
 
-## Performance (12 files, 10 KB windows, actual RDKT compression, measured 2026-10-31)
+## Performance (12 files, 10 KB windows, actual RDKT compression, measured 2026-12-04)
 
 All BPB = `compressed_size × 8 / original_size` (actual file output, not cross-entropy). **These are 10 KB
 windows**: classical codecs improve far more than Redukt when they see the whole file (see the last column), so the
@@ -50,14 +50,16 @@ windows**: classical codecs improve far more than Redukt when they see the whole
 
 | File | Domain | Redukt BPB (10 KB) | brotli-11 (10 KB) | vs brotli (10 KB) | brotli-11 whole file |
 |---|---|---|---|---|---|
-| apache-access.log | Server logs | **0.216** | 0.466 | -54% | 0.313 (171 KB) |
-| facturae-batch.xml | E-invoicing | **0.389** | 0.890 | -56% | 0.395 (39 KB) |
-| ubl-invoice-batch.xml | E-invoicing UBL | **0.446** | 0.888 | -50% | 0.247 (83 KB) |
-| samba | Source code | **0.271** | 2.220 | -88% | 1.395 (21 MB) |
-| dickens | Text/literature | **0.652** | 2.778 | -77% | 2.220 (10 MB) |
-| enwik8 | Text/encyclopedia | **0.964** | 2.352 | -59% | 2.061 (100 MB) |
+| apache-access.log | Server logs | **0.184** | 0.466 | -61% | 0.313 (171 KB) |
+| facturae-batch.xml | E-invoicing | **0.367** | 0.890 | -59% | 0.395 (39 KB) |
+| ubl-invoice-batch.xml | E-invoicing UBL | **0.424** | 0.888 | -52% | 0.247 (83 KB) |
+| samba | Source code | **0.257** | 2.220 | -88% | 1.395 (21 MB) |
+| dickens | Text/literature | **0.627** | 2.778 | -77% | 2.220 (10 MB) |
+| enwik8 | Text/encyclopedia | **0.925** | 2.352 | -61% | 2.061 (100 MB) |
 
-Wins 8/12 files vs brotli-11 at 10 KB; loses on high-entropy binary (sao +45%, ooffice +37%, osdb +21%, x-ray +6%).
+Mamba-130M Q8 (the default), 64-bit range coder, state reset every 4096 tokens
+(`data/benchmark/results/reference-tables-r124-2026-12-04/`). Wins 8/12 files vs brotli-11 at 10 KB; loses on
+binary and high-entropy data (sao +54%, ooffice +49%, x-ray +28%, mr +1.5%).
 **Whole-file results (Kaggle T4, 2026-11-10, `data/benchmark/results/kaggle-fullsize/`)**: with the current Mamba
 backbone the ratio collapses with length — enwik8 0.964 (10 KB) → 1.63 (100 KB) → 3.91 (2 MB), and all five whole
 industry files lose to brotli-11/xz. The cause is Mamba-130M's recurrent state degenerating beyond ~16K tokens
@@ -170,9 +172,9 @@ Output format: RDKT v5 (adds a PROFILE byte with the weight profile and the nume
 always writes v5, F32 included). The decoder accepts v2-v5.
 Since 2026-12-03 (R-124) the stream is written with a 64-bit range coder, declared in PROFILE bit 7: archives are
 3-5 % smaller on prose and 13-16 % smaller on logs and invoice XML (5 files measured) at no compute cost. Archives
-written before that date still decode; binaries older than that date cannot read new archives. The figures in this
-README were measured with the previous coder and have not been re-run (enwik8 10 KB is now 0.9250 bpb Q8 /
-0.9219 F32).
+written before that date still decode; binaries older than that date cannot read new archives. The 10 KB table
+above was re-measured with it on 2026-12-04; archives are byte-identical between Windows and Linux x86-64
+(enwik8 10 KB: 0.9250 bpb Q8 / 0.9219 F32).
 See `docs/api/FORMAT-SPEC.md` for full specification.
 Includes CRC-32 integrity verification, hyperparameter validation, and u32 overflow protection.
 

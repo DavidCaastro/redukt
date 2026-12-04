@@ -1,0 +1,12 @@
+file,config,archive_bytes,bpb
+x-ray,"Q8 reset 4096, 64-bit coder (default)",7526,5.8797
+x-ray,"Q8 reset 4096, 32-bit coder (--coder 32)",7575,5.9180
+x-ray,"Q8 no reset (--reset-every 0), 64-bit coder",7370,5.7578
+x-ray,"F32 no reset, 64-bit coder",7368,5.7562
+x-ray,"Mamba F32, binary of 2026-10-31 (dual-backbone-benchmark.csv)",,4.8867
+sao,"Q8 reset 4096, 64-bit coder (default)",11815,9.2305
+sao,"Q8 reset 4096, 32-bit coder (--coder 32)",11718,9.1547
+sao,"Q8 no reset (--reset-every 0), 64-bit coder",11896,9.2937
+sao,"F32 no reset, 64-bit coder",11792,9.2125
+sao,"Mamba F32, binary of 2026-10-31 (dual-backbone-benchmark.csv)",,8.6656
+x-ray,"Q8 reset 4096, 64-bit coder, --shuffle off --delta off",7342,5.7359

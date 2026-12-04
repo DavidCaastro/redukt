@@ -22,8 +22,8 @@ condicionada a medida.
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
 | 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | HECHO (2026-12-03; resumen al final de esta celda). Parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: **reparto en T4 MEDIDO** (host 41.5 %, kernels 48 %, copias 5 %, resto 6 %; los kernels no se abaratan con el lote) y **cabeza de dos niveles MEDIDA: +12.7 % en el mejor caso, no cumple el umbral de +5 %** (R-122 sin apoyo) |
-| — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28; pendiente puerta Windows == Linux y volver a medir las tablas de referencia |
-| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | R-117 hecha: techo medido en T4 1.14x de tok/s (DERIVADO); decisión del dueño |
+| — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28. Cerrado el 2026-12-04: puerta Windows == Linux CUMPLIDA (Kaggle, 17/17) y tablas de referencia re-medidas (12 ficheros a 10 KB, 5 ficheros de industria enteros, 480 mensajes cortos); falta la curva de T4 (en ejecución) |
+| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | HECHO (2026-12-04) en su forma de salida idéntica: host 1.49 -> 0.92 ms por token-stream con 1 stream y 2.93 -> 1.59 con 12 (portátil), archivos idénticos byte a byte; no se pudo quitar un softmax sin cambiar el flujo. En CPU vale un 3-4 % de reloj como mucho; medida en T4 en ejecución (PROYECTADO 1.23x) |
 | 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | R-117 hecha: techo 1.71x aun perfecta, y las medidas predicen que la regla de parada salta tras ella sola; decisión del dueño |
 | 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
 | 5 | R-121 — kernels de decodificación (estado BF16, tensor cores, N alto) | descompresión <= $1/GB | CONDICIONADA a R-120 |
@@ -35,7 +35,9 @@ de lo anterior es una medida nueva de Redukt. El plan es de texto (fuera de la p
 E2) y no resuelve el tamaño de mercado: a $0.15/GB el neto en texto es ~$0.10-0.18 por GB a 7 años.
 
 **Regla de parada**: si tras R-119 los tok/s por la CLI siguen planos con N, el cuello no es el supuesto y la
-fase se detiene y se documenta.
+fase se detiene y se documenta. Lectura vigente desde el 2026-12-04 ("procede con todo" del dueño, interpretado
+por el autor; el dueño puede corregirla): la fase sigue abierta y la regla se evalúa tras R-119 + R-121 juntas,
+porque R-117 midió que tras R-119 sola los tok/s seguirán planos con N.
 
 ---
 
@@ -3268,13 +3270,30 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     - Pérdida de bpb de top-k y de la cabeza de dos niveles con su intervalo (CUMPLIDO)
 
 - R-118: Host sin trabajo duplicado (palanca A)
-  - **Estado**: CONDICIONADA a R-117 — acotada por R-117: en CPU vale como mucho un 7-10 % de reloj; unir los dos
-    softmax cambia el flujo codificado (uno es f64 y alimenta la CDF, el otro f32 y alimenta el CM), así que la
-    parte con salida idéntica se limita a reutilizar buffers y vectorizar la exponencial
-  - **Qué**: una sola exponencial por token (la CDF y la actualización del CM comparten las probabilidades) y
-    sin asignaciones por token en `cdf_from_logits`
-  - **Criterio**: mismo sha256 en los ficheros de referencia (F32 y Q8), batch == single, tok/s de host medidos
-    antes y después. Si la salida no puede quedar idéntica, exige perfil nuevo en la cabecera y pasa a R-119
+  - **Estado**: HECHO (2026-12-04) en su forma de salida idéntica. Informe:
+    `docs/internal/research/fase21-r118-host-kernels-2026-12-04.md`; datos:
+    `data/benchmark/results/reference-tables-r124-2026-12-04/` (`host-phases-r118.csv`,
+    `host-kernel-microbench.txt`)
+  - **Qué se hizo**: exponencial f64 de la CDF en AVX2 de cuatro en cuatro (mismas operaciones y orden que la
+    escalar; las entradas especiales van a la escalar); CDF construida directamente desde las exponenciales
+    (`Cdf::from_exps_total`), con la cuantización en AVX2 y sin los cuatro vectores por token (scratch por hilo,
+    buffer de la CDF reutilizado); exponencial f32 del softmax del CM con el kernel AVX2 que ya existía
+  - **Qué NO se pudo**: "una sola exponencial por token". La CDF necesita la f64 y el CM la f32; compartirlas
+    cambia el flujo. Quedan tres sumas secuenciales de 50,280 términos (su orden forma parte del flujo):
+    ~0.15 ms por token-stream que ningún cambio de salida idéntica puede tocar
+  - **Resultado (MEDIDO, portátil i5-1235U, Q8)**: tiempo de hilo de host por token-stream 1.49 -> **0.92 ms**
+    con 1 stream (`cdf` 0.64 -> 0.40, `softmax` 0.53 -> 0.18) y 2.93 -> **1.59 ms** con 12 streams (ficheros y
+    días distintos: indicativo). Microbanco: `cdf_from_logits` 0.665 -> 0.31-0.37 ms; los `gather` de AVX2 no
+    ganan nada frente a cargas escalares de la tabla. En CPU la fase A pasa del 6.6 % al 4.7 % del reloj: la
+    ganancia de tok/s (3-4 % como mucho) queda dentro del ruido de esta máquina
+  - **En T4**: kernel `fase21-host-split` versión 2 en ejecución. PROYECTADO: 559 -> ~690 tok/s (1.23x)
+  - **Criterio**: mismo sha256 en los ficheros de referencia (CUMPLIDO: enwik8, dickens, facturae y apache a
+    10 KB, antes == después; F32 y `--coder 32` por las pruebas de integración con pesos reales); batch == single
+    (CUMPLIDO); tier SIMD == tier escalar (CUMPLIDO, también en Linux); tok/s de host antes y después (CUMPLIDO)
+  - **Siguiente candidato con salida idéntica (sin hacer)**: los buffers del CM. Cinco buffers de 200 KB se
+    ponen a cero y se leen enteros por token aunque match, run y word escriben un puñado de entradas; con 12
+    streams ese lado (biases + combine + update, 0.89 ms) ya pesa más que los dos softmax (0.70 ms)
+  - 329 unit + 3 lint + 6 integración (también con `REDUKT_NO_SIMD=1` y en Linux); con pesos reales 14 + 2 + 7
 
 - R-119: Pipeline de probabilidad en el dispositivo (palanca B; absorbe R-110)
   - **Estado**: CONDICIONADA a R-117
@@ -3357,15 +3376,29 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     (CUMPLIDO, peor caso apache +0.11 %); roundtrip + CRC (CUMPLIDO); batch == single (CUMPLIDO); los archivos
     antiguos siguen decodificando (CUMPLIDO: golden y referencias de Linux); **Windows == Linux: SIN EJECUTAR**
     para el codificador nuevo (sin toolchain de Linux en local; con `--coder 32` las referencias de Linux se
-    siguen reproduciendo)
-  - **Abierto**: puerta Windows == Linux y fixtures de Linux nuevos; un archivo escrito por la ruta del plugin
-    GPU; volver a medir las tablas de referencia (12 ficheros a 10 KB, ficheros de industria enteros, curva de
-    T4, 480 mensajes cortos), todas anteriores a R-124
+    siguen reproduciendo). **CUMPLIDO el 2026-12-04** (Kaggle, Linux x86-64, Xeon con AVX2; 17/17):
+    enwik8 10 KB Q8 y F32 y 100 KB Q8 con el mismo sha256 que en Windows, `golden.rdkt` reproducido, tier
+    escalar idéntico y un archivo de Windows decodificado en Linux; los dos archivos de 10 KB son fixtures
+    nuevos (`data/test-fixtures/linux-x86_64/*.rdkt`)
+  - **Tablas re-medidas el 2026-12-04** (`fase21-r118-host-kernels-2026-12-04.md`, secciones 5 y 6):
+    - 12 ficheros a 10 KB (Q8): 8 de 12 frente a brotli -11 (igual), 9 de 12 frente a gzip -9 (antes 10),
+      margen medio en las victorias -53.3 % (antes -50.5 %); enwik8 0.9250, dickens 0.6273, apache 0.1836,
+      facturae 0.3672, UBL 0.4242, samba 0.2570, nci 0.5703
+    - Ficheros de industria enteros (Q8, roundtrip 5/5): apache 0.1534 (-17.1 %), facturae 0.2159 (-13.1 %),
+      UBL 0.2040 (-13.1 %), syslog 0.2182 (-11.1 %), openssh 0.1753 (-13.0 %); -17 % a -51 % frente a brotli -11
+    - 480 mensajes cortos: archivos 5-8 % más pequeños de media (payload 5.5-12.5 %); frente a brotli -11
+      -38..-62 % (30/30); frente a zstd -19 con diccionario 20/30 (antes 16), payload 27/30 (antes 24)
+    - **Hallazgo**: en `x-ray`, `sao` y `ooffice` las cifras del 2026-10-31 no se reproducen (+20 %, +6.5 %,
+      +6 %) y el codificador no es la causa (-0.65 % y +0.83 % en los dos primeros); tampoco el reinicio, Q8 ni
+      shuffle / delta. Esas cifras ya eran antiguas antes de R-124; sin bisecar. `sao` es el único fichero
+      medido donde el codificador de 64 bits pierde (+0.83 %)
+  - **Abierto**: la curva de enwik8 en T4 y un archivo por la ruta del plugin GPU (kernel en ejecución); las
+    comprobaciones E2, E3 y E4 contra compresores CM públicos no se han repetido
   - 326 unit + 3 lint + 6 integración; con pesos reales 20/20 de `roundtrip.rs` y 2/2 de `api_parity.rs`
 
 **Estado de la fase**: ABIERTA el 2026-12-03. R-117 HECHA (parte local medida el mismo día; de las dos medidas
 de GPU, el reparto en T4 está MEDIDO — host 41.5 %, kernels 48 %, y predice que la regla de parada salta tras
-R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado, puerta Windows == Linux pendiente); el resto sin empezar.
+R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado) y cerrada el 2026-12-04 (puerta Windows == Linux cumplida, tablas re-medidas); R-118 HECHA el 2026-12-04 (salida idéntica, host 1.6-1.8x); R-119 a R-123 sin empezar.
 
 ---
 
@@ -3734,3 +3767,5 @@ R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %:
 | 2026-12-03 | **R-124 HECHA: codificador de rango de 64 bits en el formato** (`docs/internal/research/fase21-r124-wide-coder-2026-12-03.md`, `data/benchmark/results/range-coder-r124-2026-12-03/`). El dueño aprobó el cambio de formato. Bit 7 de PROFILE = WIDE_CODER (rango de 64 bits, total de CDF 2^28, cola mínima); lo escriben todos los codificadores y todo decodificador lo lee de la cabecera; los archivos anteriores siguen decodificando y `compress --coder 32` los reproduce byte a byte. Total de CDF elegido con un barrido medido 2^24..2^30 (2^24: +0.7..+0.9 % en logs y XML; 2^30: +0.05..+0.10 % en prosa; 2^28 a menos de 0.06 % del óptimo en cada fichero). Archivos reales: enwik8 10 KB 1,241 -> 1,184 B (-4.6 %), enwik8 100 KB -3.2 %, dickens 100 KB -3.4 %, facturae **-13.2 %**, apache 50 KB **-16.3 %**; flujo a +0.11 % como mucho de la longitud ideal. Sin verificar: Windows == Linux con el codificador nuevo, ruta del plugin GPU; todas las tablas de referencia son anteriores y quedan como cotas superiores. No cambia el veredicto de la Fase 20. Kaggle: `fase21-host-split` arrancó; `two-level-head` v1 se quedó sin memoria de GPU (16 ventanas de 4096 tokens por lote en el scan de referencia), v2 reenviada con 2. 326 unit + 3 lint + 6 integración; 20/20 y 2/2 con pesos reales |
 | 2026-12-03 | **R-117: reparto de host en T4 MEDIDO** (Kaggle, `data/benchmark/results/fase21-host-split-t4/run-1/`, `fase21-r117-part2-2026-12-03.md` sección 3). Por token-stream con N=128: 1.789 ms = host 0.742 (41.5 %) + kernels de GPU 0.858 (48 %) + copias 0.088 (5 %) + resto 0.102 (6 %); 559 tok/s. Las transferencias de logits no son el problema; el host es cómputo (dos softmax, 74 % del tiempo de hilo, sobre 2 núcleos físicos); los kernels cuestan lo mismo por fila con N = 12 / 32 / 128. Techos por separado: R-118 1.14x, R-119 perfecta 1.71x, kernels infinitos 1.92x. Las medidas predicen que la regla de parada de la fase salta tras R-119 sola: decisión del dueño (evaluar tras R-119 + R-121, o detener). El plugin CUDA con temporizadores compiló a la primera; batch == single y roundtrip 128/128 |
 | 2026-12-03 | **R-117: cabeza de dos niveles MEDIDA, resultado negativo** (Kaggle T4, `data/benchmark/results/two-level-head/run-1/`, `fase21-r117-part2-2026-12-03.md` sección 4). K = 224, nivel 2 exacto, nivel 1 destilado sobre el backbone congelado. Mejor variante (k-means + capa oculta): +12.7 % en enwik8, +13.2 % en enwik9 no visto, +28 % en dickens, 2.3-5.6x los bits en XML y logs; variante lineal barata +27 % en enwik8. El umbral de R-122 (<= +5 %) no se cumple en ningún fichero: R-122 queda cerrada salvo diseño distinto. La versión 1 del kernel falló por memoria de GPU (16 ventanas por lote en el scan de referencia). Con esto R-117 queda HECHA |
+| 2026-12-04 | **R-118 HECHA (salida idéntica)** (`docs/internal/research/fase21-r118-host-kernels-2026-12-04.md`). Exponenciales de los dos softmax del host vectorizadas con resultado bit a bit idéntico, CDF fusionada sin asignaciones por token: host 1.49 -> 0.92 ms por token-stream (1 stream) y 2.93 -> 1.59 (12 streams) en el portátil; mismo sha256 antes y después, batch == single, SIMD == escalar. No se pudo quitar un softmax sin cambiar el flujo. En CPU la ganancia de reloj es del 3-4 % como mucho. Commits ecd8bdd, f988839, 8d5a067 |
+| 2026-12-04 | **R-124 cerrada: puerta Windows == Linux CUMPLIDA y tablas re-medidas**. Kaggle (Linux, Xeon AVX2): mismos sha256 que Windows en enwik8 10 KB Q8 / F32 y 100 KB Q8, goldens, tier escalar y decodificación cruzada (17/17 en la tercera pasada; las dos primeras destaparon un fallo del arnés de pruebas en Linux y que los fixtures nuevos estaban ignorados por git). 12 ficheros a 10 KB: 8/12 frente a brotli, 9/12 frente a gzip, margen -53.3 %. Industria entera: -11..-17 % de bytes, roundtrip 5/5. Mensajes cortos: 20/30 frente a zstd + diccionario (antes 16). Las cifras antiguas de `x-ray` / `sao` / `ooffice` no se reproducen y la causa no es el codificador (sin bisecar) |
