@@ -131,10 +131,29 @@ impl TokenNgram {
         }
     }
 
+    /// `compute_bias_into` without the full zero fill (R-118): the entries listed in `touched` (written
+    /// by the previous call) are cleared, the new ones are written and listed. Same values, entry by
+    /// entry, as the dense variant; an index may be listed more than once.
+    pub fn compute_bias_sparse(&self, buf: &mut [f32], touched: &mut Vec<u32>, neural_entropy: Option<f32>) {
+        debug_assert_eq!(buf.len(), self.vocab_size);
+        for &i in touched.iter() {
+            buf[i as usize] = 0.0;
+        }
+        touched.clear();
+        for order in 1..=self.max_order.min(self.history_len) {
+            let ctx_hash = self.context_hash(order);
+            if let Some(entry) = self.tables[order - 1].get(&ctx_hash) {
+                touched.extend(entry.counts.keys().copied());
+            }
+        }
+        self.predict(buf, neural_entropy);
+    }
+
     /// Compute the N-gram logit bias as a standalone vector (for adaptive mixer).
     /// Returns Vec<f32> of size vocab_size with bias values.
     /// Zero-alloc variant: write bias into caller-provided buffer (must be vocab_size).
     /// Buffer is zeroed before prediction.
+    #[cfg(test)] // the dense reference; the product uses `compute_bias_sparse` (R-118)
     pub fn compute_bias_into(&self, buf: &mut [f32], neural_entropy: Option<f32>) {
         debug_assert_eq!(buf.len(), self.vocab_size);
         for v in buf.iter_mut() { *v = 0.0; }

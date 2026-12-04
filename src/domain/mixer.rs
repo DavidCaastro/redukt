@@ -73,6 +73,80 @@ impl AdaptiveMixer {
         }
     }
 
+    /// True when the four sparse coefficients are positive and finite, so that a zero bias entry
+    /// contributes exactly `+0.0` to `combine_with_match` (the premise of the sparse paths, R-118).
+    pub fn sparse_safe(&self) -> bool {
+        let s = self.cm_scale;
+        [s * self.w_ngram, s * self.w_match, s * self.w_run, s * self.w_word]
+            .iter().all(|c| c.is_finite() && *c > 0.0)
+    }
+
+    /// `combine_with_match` when the n-gram, match, run and word biases are zero outside `touched`
+    /// (ascending, unique) — R-118. Bit-identical to the dense function: an untouched entry adds
+    /// `+0.0` terms, which only turn a `-0.0` partial sum into `+0.0`, and `(x + 0.0) + 0.0` does that.
+    /// Requires `sparse_safe()`.
+    pub fn combine_sparse(
+        &self, out: &mut [f32], rwkv_logits: &[f32],
+        ngram_bias: &[f32], bias_vec: &[f32], match_bias: &[f32],
+        run_bias: &[f32], word_bias: &[f32], touched: &[u32],
+    ) {
+        debug_assert_eq!(out.len(), rwkv_logits.len());
+        let s = self.cm_scale;
+        let cb = s * self.w_bias;
+        for i in 0..rwkv_logits.len() {
+            out[i] = ((rwkv_logits[i] + 0.0) + cb * bias_vec[i]) + 0.0;
+        }
+        for &t in touched {
+            let i = t as usize;
+            out[i] = rwkv_logits[i]
+                + s * self.w_ngram * ngram_bias[i]
+                + s * self.w_bias * bias_vec[i]
+                + s * self.w_match * match_bias[i]
+                + s * self.w_run * run_bias[i]
+                + s * self.w_word * word_bias[i];
+        }
+    }
+
+    /// `update_with_match` when the n-gram, match, run and word biases are zero outside `touched`
+    /// (ascending, unique) — R-118. Every gradient is the same sequential sum: the skipped terms are
+    /// `probs[i] * 0.0 = +0.0`, reproduced by one `+ 0.0` per gap. `probs` must be finite.
+    pub fn update_sparse(
+        &mut self, probs: &[f32], ngram_bias: &[f32], bias_vec: &[f32],
+        match_bias: &[f32], run_bias: &[f32], word_bias: &[f32],
+        touched: &[u32], correct_token: usize,
+    ) {
+        let mut g_ng = -ngram_bias[correct_token];
+        let mut g_m = -match_bias[correct_token];
+        let mut g_r = -run_bias[correct_token];
+        let mut g_w = -word_bias[correct_token];
+        let mut next = 0usize; // first index not yet accounted for
+        for &t in touched {
+            let i = t as usize;
+            if i > next {
+                g_ng += 0.0;
+                g_m += 0.0;
+                g_r += 0.0;
+                g_w += 0.0;
+            }
+            g_ng += probs[i] * ngram_bias[i];
+            g_m += probs[i] * match_bias[i];
+            g_r += probs[i] * run_bias[i];
+            g_w += probs[i] * word_bias[i];
+            next = i + 1;
+        }
+        if next < probs.len() {
+            g_ng += 0.0;
+            g_m += 0.0;
+            g_r += 0.0;
+            g_w += 0.0;
+        }
+        let mut g_b = -bias_vec[correct_token];
+        for i in 0..probs.len() {
+            g_b += probs[i] * bias_vec[i];
+        }
+        self.apply_gradients([g_ng, g_b, g_m, g_r, g_w], probs, correct_token);
+    }
+
     /// Update all weights via SGD, then update entropy tracking (R-043).
     pub fn update_with_match(
         &mut self, probs: &[f32], ngram_bias: &[f32], bias_vec: &[f32],
@@ -92,6 +166,11 @@ impl AdaptiveMixer {
             grads[3] += probs[i] * run_bias[i];
             grads[4] += probs[i] * word_bias[i];
         }
+        self.apply_gradients(grads, probs, correct_token);
+    }
+
+    /// SGD step on the five weights from their gradients, then the entropy tracking of R-043.
+    fn apply_gradients(&mut self, grads: [f32; N_COMPONENTS], probs: &[f32], correct_token: usize) {
         self.w_ngram = (self.w_ngram - self.eta * grads[0]).clamp(0.01, 5.0);
         self.w_bias = (self.w_bias - self.eta * grads[1]).clamp(0.01, 5.0);
         self.w_match = (self.w_match - self.eta * grads[2]).clamp(0.01, 5.0);

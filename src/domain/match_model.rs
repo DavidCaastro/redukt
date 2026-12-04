@@ -43,6 +43,7 @@ impl MatchModel {
     /// Write match prediction bias into `buf` (must be vocab_size).
     /// Buffer is zeroed first. If an active match exists, the predicted
     /// token gets a positive log-space bias proportional to match length.
+    #[cfg(test)] // the dense reference; the product uses `compute_bias_sparse` (R-118)
     pub fn compute_bias_into(&self, buf: &mut [f32]) {
         debug_assert_eq!(buf.len(), self.vocab_size);
         for v in buf.iter_mut() { *v = 0.0; }
@@ -55,6 +56,23 @@ impl MatchModel {
                     1.0 + self.match_len as f32
                 );
                 buf[predicted] = confidence;
+            }
+        }
+    }
+
+    /// `compute_bias_into` without the full zero fill (R-118): clears the entries of `touched`, writes
+    /// the new one and lists it. Same values as the dense variant.
+    pub fn compute_bias_sparse(&self, buf: &mut [f32], touched: &mut Vec<u32>) {
+        debug_assert_eq!(buf.len(), self.vocab_size);
+        for &i in touched.iter() {
+            buf[i as usize] = 0.0;
+        }
+        touched.clear();
+        if self.match_len > 0 && self.match_pos < self.history.len() {
+            let predicted = self.history[self.match_pos] as usize;
+            if predicted < self.vocab_size {
+                buf[predicted] = crate::domain::tensor::portable_lnf(1.0 + self.match_len as f32);
+                touched.push(predicted as u32);
             }
         }
     }

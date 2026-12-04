@@ -19,6 +19,7 @@ impl RunModel {
 
     /// Write run-length bias into `buf` (must be vocab_size).
     /// If current run >= 2, biases the repeated token with ln(run_length).
+    #[cfg(test)] // the dense reference; the product uses `compute_bias_sparse` (R-118)
     pub fn compute_bias_into(&self, buf: &mut [f32]) {
         debug_assert_eq!(buf.len(), self.vocab_size);
         for v in buf.iter_mut() { *v = 0.0; }
@@ -27,6 +28,23 @@ impl RunModel {
             let tok = self.last_token as usize;
             if tok < self.vocab_size {
                 buf[tok] = crate::domain::tensor::portable_lnf(self.run_length as f32);
+            }
+        }
+    }
+
+    /// `compute_bias_into` without the full zero fill (R-118): clears the entries of `touched`, writes
+    /// the new one and lists it. Same values as the dense variant.
+    pub fn compute_bias_sparse(&self, buf: &mut [f32], touched: &mut Vec<u32>) {
+        debug_assert_eq!(buf.len(), self.vocab_size);
+        for &i in touched.iter() {
+            buf[i as usize] = 0.0;
+        }
+        touched.clear();
+        if self.run_length >= 2 {
+            let tok = self.last_token as usize;
+            if tok < self.vocab_size {
+                buf[tok] = crate::domain::tensor::portable_lnf(self.run_length as f32);
+                touched.push(tok as u32);
             }
         }
     }

@@ -70,6 +70,7 @@ impl WordModel {
     }
 
     /// Write word-context bias into `buf` (must be vocab_size).
+    #[cfg(test)] // the dense reference; the product uses `compute_bias_sparse` (R-118)
     pub fn compute_bias_into(&self, buf: &mut [f32]) {
         debug_assert_eq!(buf.len(), self.vocab_size);
         for v in buf.iter_mut() { *v = 0.0; }
@@ -88,6 +89,28 @@ impl WordModel {
                         1.0 + p * entry.total as f32
                     );
                     buf[tok as usize] = bias;
+                }
+            }
+        }
+    }
+
+    /// `compute_bias_into` without the full zero fill (R-118): clears the entries of `touched`, writes
+    /// the new ones and lists them. Same values as the dense variant.
+    pub fn compute_bias_sparse(&self, buf: &mut [f32], touched: &mut Vec<u32>) {
+        debug_assert_eq!(buf.len(), self.vocab_size);
+        for &i in touched.iter() {
+            buf[i as usize] = 0.0;
+        }
+        touched.clear();
+        if !self.has_prediction { return; }
+        if let Some(entry) = self.table.get(&self.last_word_hash) {
+            if entry.total < 2 { return; }
+            let inv_total = 1.0 / entry.total as f32;
+            for (&tok, &count) in &entry.counts {
+                if (tok as usize) < self.vocab_size && count > 0 {
+                    let p = count as f32 * inv_total;
+                    buf[tok as usize] = crate::domain::tensor::portable_lnf(1.0 + p * entry.total as f32);
+                    touched.push(tok);
                 }
             }
         }
