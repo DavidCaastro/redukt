@@ -152,7 +152,16 @@ sha256 on the 12 reference files. **T4 after both steps (MEASURED, `run-3/`): N=
 of the day, 1.24x), decompress 753 (1.31x); host 25 %, kernels 62 %; the two softmaxes are 76 % of the host**
 and cannot be merged without changing the stream. **R-119 perfect is now worth at most 1.33x (was 1.71x)**. The
 owner delegated the decisions on 2026-12-04; taken: measure the GPU ceiling (`notebooks/gpu-ceiling-probe.py`)
-before building R-119 / R-120 / R-121. Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
+before building R-119 / R-120 / R-121. **Ceiling probe, MEASURED 2026-12-04** (section 8 of the same document,
+`data/benchmark/results/gpu-ceiling-probe/run-1/`; PyTorch library kernels on the T4, pipeline on the device, no
+CM, one run): fp16 matrix products with an fp32 scan lose 0.000 % bpb (full fp16 yields NaN); **best valid point
+4,999 tok/s in step mode at N=2048 = $3.77 per raw GB** (fp32 3,801 = $4.96), 4.7x the plugin's kernels per row;
+the integers the coder would see are identical run to run and inside a fixed batch shape but **differ across
+batch shapes and between prefill and step** (R-120 is not possible with library kernels); no prefill timing of a
+numerically valid variant exists (out of memory). The text threshold needs 57,000 tok/s on a T4, which is the
+card's state-traffic bound. **Decision under the delegation: R-119 / R-120 / R-121 are not built; the build part
+of Fase 21 stops; the Fase 20 verdict stands with a measurement of our own.** Reversible by the owner; a larger
+card is not measured. Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the

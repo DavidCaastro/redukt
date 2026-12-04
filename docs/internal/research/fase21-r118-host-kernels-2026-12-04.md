@@ -336,22 +336,92 @@ T4, kernel `fase21-host-split` version 3 (`fase21-host-split-t4/run-3/`, one run
 - Ceilings now (DERIVED): R-119 perfect 1.085 ms = 922 tok/s (**1.33x**); kernels infinitely fast with today's
   host 0.549 ms (2.6x). Cost about $27-31 per raw GB.
 
-## 8. What the card can do: ceiling probe
+## 8. What the card can do: ceiling probe (MEASURED)
 
-NOT MEASURED YET: kernel `gpu-ceiling-probe` (`notebooks/gpu-ceiling-probe.py`) is in the Kaggle GPU queue.
-It runs Mamba-130M in PyTorch on the T4 — step and prefill, fp32 and fp16, with softmax, integer CDF and
-interval lookup on the device — and reports tok/s, the bits lost by fp16 and whether the integers the coder
-would see are identical across batch shapes and between prefill and step. This section is replaced by the
-measurement.
+Kernel `gpu-ceiling-probe` version 2 (`notebooks/gpu-ceiling-probe.py`), Kaggle T4, 8.1 minutes, **one run**;
+`data/benchmark/results/gpu-ceiling-probe/run-1/`. Mamba-130M in PyTorch 2.11 (library kernels), no Redukt
+binary and **no CM**: backbone, softmax, integer CDF (total 2^28) and interval lookup all on the device. The
+implementation agrees with the Hugging Face reference (max abs logit difference 3-4e-4, argmax 100 %). Costs use
+$0.25 per T4 hour and 3.687 bytes per token (600 KB of enwik8).
+
+What it is and is not: it is what the card gives with library kernels and no host in the loop, i.e. the level a
+rewrite of the plugin on cuBLAS-class kernels could expect. It is not a physical bound of the T4.
+
+**8.1 Ratio (step mode, 24 segments of 4096 tokens, 359 KB, backbone only)**
+
+| Variant | bpb (integer CDF) | vs fp32 |
+|---|---|---|
+| fp32 | 0.92456 | — |
+| fp16 matrix products + fp32 recurrent scan | 0.92456 | 0.000 % |
+| fp16 everywhere | **broken**: cross-entropy NaN, 4.2755 bpb | +362 % |
+
+Half precision costs nothing if the recurrent state stays in fp32. Full fp16 does not work as written (the mixed
+variant localizes the failure to the scan; cause not diagnosed). Every fp16-only figure below is therefore a
+timing of a pipeline whose numbers are wrong.
+
+**8.2 Determinism of the integers the coder would see (256 steps, `determinism.csv`)**
+
+| Check | fp32 | fp16 products + fp32 scan |
+|---|---|---|
+| run to run, same batch shape | identical | identical |
+| fixed N = 128: other rows changed / row position 77 vs 3 | identical | identical |
+| N = 1 vs N = 8 / N = 128 / N = 24 | **8.6-9.4 % of steps identical, first difference at step 0** | 0-0.8 % |
+| prefill vs step, one segment of 4,095 tokens | **6.2 % identical, first difference at token 0** | 0.3 % |
+
+(The fp16-only variant reports 100 % on every row; it is the broken variant and its agreement is not evidence.)
+
+- With library kernels a stream decodes only if the decoder runs **the same batch shape** as the encoder. Inside a
+  fixed shape a row does not depend on its position or on the other rows, so padding to a declared N would work.
+- **Prefill and step do not produce the same integers.** Compressing in prefill and decompressing step by step
+  (R-120 as specified) is not possible with library kernels; it would need kernels written for a fixed operation
+  order in both modes, which is exactly the work whose speed is unknown.
+
+**8.3 Throughput**
+
+| Mode, variant | N = 16 | N = 128 | N = 512 | N = 2048 | Cost at the best N |
+|---|---|---|---|---|---|
+| step, fp32 | 1,224 | 3,440 | 3,721 | **3,801 tok/s** | $4.96 / GB |
+| step, fp16 products + fp32 scan | 996 | 4,471 | 4,938 | **4,999 tok/s** (18.4 KB/s) | **$3.77 / GB** |
+| step, fp16 only (wrong numbers) | 1,113 | 6,423 | 7,201 | 7,260 (7,311 at N = 4096) | $2.58 / GB |
+| prefill, fp16 only (wrong numbers), B = 32 segments | | | | 8,461 tok/s | $2.23 / GB |
+| same, the sequential scan loop not counted | | | | 29,524 (33,326 at B = 8) | $0.57-0.64 / GB |
+
+- Step mode saturates from N = 512. fp32 and the mixed variant run out of the 14.6 GB at N = 4096, and their
+  prefill did not fit at B = 8: **there is no prefill timing of a variant that computes correct numbers.**
+- Per row at N = 2048 (mixed variant): layers 0.185 ms, head 0.003 ms, **softmax + CDF + lookup on the device
+  0.012 ms**. The plugin's kernels cost 0.891 ms per row (section 7) and the host 0.355 ms: library kernels are
+  4.7x faster than the plugin's, and the device-side pipeline is 30x cheaper than the host one (without the CM
+  mix, which the probe does not have).
+- "Prefill without the scan loop" is a hypothetical, not a measurement of a working mode: the scan is a Python
+  loop over 4,096 positions (9.6-11 s of 10.6-15.5 s) and a real scan kernel costs something.
+
+**8.4 Reading (DERIVED)**
+
+1. Best valid point: **4,999 tok/s = $3.77 per raw GB**, compress and decompress alike (both must run step mode,
+   8.2). That is 7-8x cheaper than today's product ($27-31) and **11x above the text threshold ($0.33)**; the
+   XML and log thresholds ($0.12, $0.06) are 31x and 63x away.
+2. The text threshold on a T4 needs 57,000 tok/s (210 KB/s). The state-traffic bound of the card derived on
+   2026-11-10 is ~55,000 tok/s in F32: **on this card the threshold sits at the physical bound, not below it.**
+3. Even the hypothetical prefill figure with a free scan ($0.57-0.64) is 1.7-1.9x above the threshold, comes from
+   the variant with wrong numbers, and would cover compression only.
+4. A larger card is NOT MEASURED. The 1 MB/s of ts_zip on an RTX 4090 remains a third-party figure; this probe
+   neither supports nor refutes it, and it shows that reaching it needs hand-written deterministic kernels, not a
+   port to library calls.
 
 ## 9. What this means for the phase
 
 1. R-118 is done in its identical-output form, in two steps (sections 1-3 and 7). What remains on the host is the
    two softmaxes (three quarters of it) and they cannot be merged or shortened without changing the stream.
-2. R-119 (probability pipeline on the device) buys less than it did yesterday: at most 1.40x, against 1.71x
-   before R-118 (section 3). The author recommends not building it as specified; the owner decides.
-3. The stop rule as written ("if CLI tok/s stay flat with N after R-119, the phase stops") is still predicted to
-   fire after R-119 alone, for the reason measured on 2026-12-03: the kernels cost the same per row at every N.
-   Nothing in this document changes that; it only moves the host share.
-4. The Fase 20 verdict stands. R-124 and R-118 together are ratio at zero compute and a faster host; the cost per
-   raw GB on the T4 tier is still two orders of magnitude above the value.
+2. R-119 as specified (device-side pipeline behind the current plugin kernels) is worth at most 1.33x
+   (section 7): not built.
+3. The route measured in section 8 — library kernels, pipeline on the device, GPU-only archives with a declared
+   batch shape — would reach about $3.8 per raw GB on a T4: a 7-8x improvement that still leaves the product 11x
+   above the best threshold, with R-120 (prefill) blocked by determinism. **Decision taken under the owner's
+   delegation of 2026-12-04: R-119, R-120 and R-121 are not built and the build part of Fase 21 stops here.** It
+   is the author's decision and the owner can reverse it. What would reopen it: a measured (not reported)
+   throughput on a card whose rental price puts 57,000 tok/s-equivalent cost within reach, with integers that are
+   identical between the encoder's and the decoder's modes.
+4. The Fase 20 verdict stands, now with a measurement of our own instead of a third-party figure. R-124 and
+   R-118 together are ratio at zero compute and a faster host (T4 559 -> 695 tok/s); the cost per raw GB on the T4
+   tier is still two orders of magnitude above the value, and one order above it at the measured ceiling of
+   library kernels.

@@ -25,8 +25,8 @@ condicionada a medida.
 | — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28. Cerrado el 2026-12-04: puerta Windows == Linux CUMPLIDA (Kaggle, 17/17) y tablas de referencia re-medidas (12 ficheros a 10 KB, 5 ficheros de industria enteros, 480 mensajes cortos, curva de enwik8 en T4: 0.92-1.00 bpb hasta 2 MB) y ruta del plugin GPU verificada (lote == individual, roundtrip 128/128) |
 | 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | HECHO (2026-12-04) en su forma de salida idéntica: host 1.49 -> 0.92 ms por token-stream con 1 stream y 2.93 -> 1.59 con 12 (portátil), archivos idénticos byte a byte; no se pudo quitar un softmax sin cambiar el flujo. En CPU vale un 3-4 % de reloj como mucho. **En T4, MEDIDO: 559 -> 654 tok/s con N=128 (1.17x)** y, con los buffers del CM dispersos (segundo paso, mismo día), **695 tok/s (1.24x)**; fase A 0.742 -> 0.355 ms; ~$27-31/GB (DERIVADO) |
 | 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | Tras R-118 el techo baja a **1.33x aun perfecta** (922 tok/s; antes 1.71x) y exige tier numérico nuevo, CUDA y decodificador CPU de referencia; el host es ya el 29 % y los kernels el 59 %. Recomendación del autor: no construirla como está especificada; decisión del dueño |
-| 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
-| 5 | R-121 — kernels de decodificación (estado BF16, tensor cores, N alto) | descompresión <= $1/GB | CONDICIONADA a R-120 |
+| 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | NO SE CONSTRUYE (2026-12-04): la sonda midió que prefill y paso a paso no dan los mismos enteros con kernels de librería |
+| 5 | R-121 — kernels de decodificación (estado BF16, tensor cores, N alto) | descompresión <= $1/GB | NO SE CONSTRUYE (2026-12-04): con kernels de librería la T4 da 4,999 tok/s = $3.77/GB en el mejor punto válido |
 | 6 | R-122 — cabeza de salida factorizada destilada | -30 % FLOPs y ~110x menos trabajo sobre vocabulario; CPU de referencia | CONDICIÓN NO CUMPLIDA (2026-12-03): la cabeza de dos niveles medida en R-117 pierde +12.7 % en el mejor caso; cerrada salvo diseño distinto |
 | 7 | R-123 — cara a cara con ts_zip y paq8px, coste por GB medido; enrutador fuera de prosa | si hay producto de texto | CONDICIONADA a R-120 |
 
@@ -38,6 +38,13 @@ E2) y no resuelve el tamaño de mercado: a $0.15/GB el neto en texto es ~$0.10-0
 fase se detiene y se documenta. Lectura vigente desde el 2026-12-04 ("procede con todo" del dueño, interpretado
 por el autor; el dueño puede corregirla): la fase sigue abierta y la regla se evalúa tras R-119 + R-121 juntas,
 porque R-117 midió que tras R-119 sola los tok/s seguirán planos con N.
+
+**Cierre de la parte de construcción (2026-12-04, decisión del autor con la delegación del dueño; reversible)**:
+la sonda del techo de la GPU (`data/benchmark/results/gpu-ceiling-probe/run-1/`, PyTorch en T4, una ejecución)
+midió 4,999 tok/s = **$3.77 por GB** en el mejor punto válido (paso a paso, N=2048, productos en fp16 y scan en
+fp32, sin pérdida de bpb), 11x por encima del umbral de texto; los enteros del codificador cambian con la forma
+del lote y entre prefill y paso. R-119, R-120 y R-121 no se construyen. El umbral de texto exige 57,000 tok/s en
+una T4, que es su límite por tráfico de estado. Una tarjeta mayor no está medida.
 
 ---
 
@@ -3310,7 +3317,8 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     14 + 2
 
 - R-119: Pipeline de probabilidad en el dispositivo (palanca B; absorbe R-110)
-  - **Estado**: CONDICIONADA a R-117
+  - **Estado**: NO SE CONSTRUYE (2026-12-04). Detrás de los kernels actuales vale como mucho 1.33x; en la sonda
+    el pipeline en el dispositivo cuesta 0.012 ms por fila (host: 0.355 ms), pero el total queda en $3.77/GB
   - **Qué**: mezcla del CM, softmax y construcción de la CDF en la GPU; el host recibe el intervalo del token al
     codificar y envía el valor objetivo al decodificar. `exp` y sumas con orden fijo en el dispositivo. Tier
     numérico nuevo declarado en PROFILE (enmienda a `docs/api/FORMAT-SPEC.md` cuando se especifique); la CPU
@@ -3320,14 +3328,17 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
   - **Riesgo**: determinismo GPU <-> CPU de la tubería de probabilidad (ts_zip lo declara; no documenta cómo)
 
 - R-120: Codificación en prefill (palanca D)
-  - **Estado**: CONDICIONADA a R-119
+  - **Estado**: NO SE CONSTRUYE (2026-12-04). MEDIDO: prefill y paso a paso coinciden en el 6.2 % de los pasos
+    (fp32), primera diferencia en el token 0; el criterio "archivo idéntico al del modo secuencial" no es
+    alcanzable con kernels de librería. Sin medida de velocidad de prefill con números válidos (sin memoria)
   - **Qué**: al comprimir, procesar cada segmento de 4096 tokens capa a capa (los pesos se leen una vez por capa
     y lote; el estado recurrente no viaja por token). La descompresión sigue paso a paso
   - **Criterio**: archivo idéntico al del modo secuencial; >= 20K tok/s en T4; coste de compresión medido en
     $/GB
 
 - R-121: Kernels de decodificación (palanca C)
-  - **Estado**: CONDICIONADA a R-120
+  - **Estado**: NO SE CONSTRUYE (2026-12-04). MEDIDO con kernels de librería en T4: 3,801 tok/s (fp32) y 4,999
+    (productos fp16 + scan fp32) a N=2048, saturado desde N=512 = $3.77-4.96/GB frente al criterio de $1
   - **Qué**: estado en BF16, tensor cores, bucle en dispositivo, N = 512-2048
   - **Criterio**: descompresión <= $1 por GB bruto en la GPU de mejor $/GB medida
 
@@ -3415,7 +3426,7 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
 
 **Estado de la fase**: ABIERTA el 2026-12-03. R-117 HECHA (parte local medida el mismo día; de las dos medidas
 de GPU, el reparto en T4 está MEDIDO — host 41.5 %, kernels 48 %, y predice que la regla de parada salta tras
-R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado) y cerrada el 2026-12-04 (puerta Windows == Linux cumplida, tablas re-medidas); R-118 HECHA el 2026-12-04 (salida idéntica, host 1.6-1.8x; T4 559 -> 654 tok/s); R-119 a R-123 sin empezar. Decisión del dueño pendiente: R-119 vale ya como mucho 1.40x (recomendación del autor: no construirla como está; si la fase sigue, el 59 % del tiempo está en los kernels, R-121).
+R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado) y cerrada el 2026-12-04 (puerta Windows == Linux cumplida, tablas re-medidas); R-118 HECHA el 2026-12-04 (salida idéntica, host 1.6-1.8x; T4 559 -> 654 tok/s); segundo paso de R-118 el mismo día (CM disperso, T4 695 tok/s). **Parte de construcción CERRADA el 2026-12-04** por decisión del autor con la delegación del dueño (reversible): la sonda del techo de la GPU midió $3.77/GB en el mejor punto válido con kernels de librería y enteros no reproducibles entre prefill y paso; R-119, R-120 y R-121 no se construyen, R-122 sin apoyo, R-123 sin objeto. El veredicto de la Fase 20 sigue vigente.
 
 ---
 
@@ -3788,3 +3799,4 @@ R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %:
 | 2026-12-04 | **R-124 cerrada: puerta Windows == Linux CUMPLIDA y tablas re-medidas**. Kaggle (Linux, Xeon AVX2): mismos sha256 que Windows en enwik8 10 KB Q8 / F32 y 100 KB Q8, goldens, tier escalar y decodificación cruzada (17/17 en la tercera pasada; las dos primeras destaparon un fallo del arnés de pruebas en Linux y que los fixtures nuevos estaban ignorados por git). 12 ficheros a 10 KB: 8/12 frente a brotli, 9/12 frente a gzip, margen -53.3 %. Industria entera: -11..-17 % de bytes, roundtrip 5/5. Mensajes cortos: 20/30 frente a zstd + diccionario (antes 16). Las cifras antiguas de `x-ray` / `sao` / `ooffice` no se reproducen y la causa no es el codificador (sin bisecar) |
 | 2026-12-04 | **R-118 MEDIDA en T4** (Kaggle, `data/benchmark/results/fase21-host-split-t4/run-2/`): N=128 559 -> 654 tok/s (1.17x), descompresión 574 -> 692; fase A 0.742 -> 0.440 ms de reloj por token-stream, hilo de host 2.909 -> 1.722 ms; los kernels (0.90 ms) son ya el 59 % y varían un 5-17 % entre sesiones. Techo de R-119 perfecta: 1.40x (antes 1.71x). Coste DERIVADO ~$28-32/GB: el veredicto de la Fase 20 no cambia. Curva de enwik8 en T4 con el codificador de 64 bits: 0.9219 (10 KB) a 0.9658 (2 MB), roundtrip 5/5 hasta 1 MB por el plugin |
 | 2026-12-04 | **R-118, segundo paso: buffers del CM dispersos** (commit 1b8fbe2; el dueño delegó las decisiones). Salida idéntica bit a bit; host 1.67 -> 1.02 ms por token-stream con 12 streams en el portátil; **T4 N=128: 695 tok/s (559 al empezar el día), descompresión 753** (`fase21-host-split-t4/run-3/`). El host es el 25 % y los kernels el 62 %; techo de R-119 perfecta 1.33x. Decisión tomada con la delegación: medir el techo de la GPU con una sonda (`notebooks/gpu-ceiling-probe.py`) antes de construir R-119 / R-120 / R-121 |
+| 2026-12-04 | **Sonda del techo de la GPU MEDIDA** (Kaggle T4, `data/benchmark/results/gpu-ceiling-probe/run-1/`, una ejecución; PyTorch con softmax + CDF entera + búsqueda de intervalo en el dispositivo, sin CM). Productos en fp16 con scan en fp32: 0.000 % de pérdida de bpb; fp16 completo da NaN. Paso a paso: 3,801 tok/s (fp32) y **4,999 tok/s (mixto) a N=2048 = $3.77/GB**, saturado desde N=512; 4.7x los kernels del plugin por fila. Enteros del codificador idénticos entre ejecuciones y dentro de una forma de lote fija, **distintos entre formas de lote (8.6-9.4 % de pasos iguales) y entre prefill y paso (6.2 %)**. Sin medida válida de prefill (sin memoria). **Decisión (autor, con la delegación del dueño; reversible): R-119, R-120 y R-121 no se construyen; se cierra la parte de construcción de la Fase 21; veredicto de la Fase 20 vigente con medida propia** |

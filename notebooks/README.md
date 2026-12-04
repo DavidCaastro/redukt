@@ -42,7 +42,7 @@ scripts/kaggle-status.sh --wait
 | `r124-linux-gate.py` (CPU) | cross-OS gate for the 64-bit coder and the R-118 host kernels: tests, goldens, enwik8 10 KB / 100 KB sha256 against the Windows values, scalar tier, a Windows archive decoded on Linux | three runs (ecd8bdd, f988839, 8d5a067); run 3 passes 17/17; results in `linux-gate-r124/` |
 | `fase21-host-split.py` version 2 | the run-1 configurations at commit ecd8bdd (after R-118) and the enwik8 scale curve through the plugin with the 64-bit coder | ran on 2026-12-04 (216.5 min, most of it the curve); results in `fase21-host-split-t4/run-2` |
 | `fase21-host-split.py` version 3 | the host-split runs at commit 1b8fbe2 (sparse CM buffers), no curve (`RUN_CURVE=1` re-enables it) | ran on 2026-12-04 (47 min); results in `fase21-host-split-t4/run-3` |
-| `gpu-ceiling-probe.py` | PyTorch on the T4, no Redukt binary: tok/s of Mamba-130M step and prefill with the probability pipeline on the device (fp32 / fp16), bits lost by fp16, determinism across batch shapes and between prefill and step | pushed 2026-12-04, in the GPU queue |
+| `gpu-ceiling-probe.py` | PyTorch on the T4, no Redukt binary: tok/s of Mamba-130M step and prefill with the probability pipeline on the device (fp32 / fp16), bits lost by fp16, determinism across batch shapes and between prefill and step | ran on 2026-12-04 (8 min, after ~5 h in the queue); results in `gpu-ceiling-probe/run-1` |
 | `short-message-bench.py` (CPU) | the 480 short messages of R-113 with the 64-bit coder (commit ecd8bdd) | ran (22 min); results in `short-message-bench/run-2` |
 
 Results go to `data/benchmark/results/fase21-host-split-t4/run-1` and `data/benchmark/results/two-level-head/run-1`

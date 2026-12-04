@@ -1,0 +1,78 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.11.0+cu130, device cuda, Tesla T4
+  enwik8: 600,000 bytes -> 162,972 tokens (3.687 bytes per token)
+
+========================================================================
+  2. Implementation against the HF reference (fp32)   [t+0.7 min]
+========================================================================
+  41 tokens: prefill vs HF max abs diff 3.166e-04; step vs HF 4.425e-04; argmax agreement 1.000 / 1.000
+
+========================================================================
+  3. Bits lost by fp16 (backbone only, step mode, reset every segment)   [t+0.7 min]
+========================================================================
+  fp32                     cross-entropy 0.92456 bpb, integer CDF 0.92456 bpb (+0.000 % vs fp32)  [57 s]
+  fp16 gemm + fp32 scan    cross-entropy 0.92456 bpb, integer CDF 0.92456 bpb (-0.000 % vs fp32)  [67 s]
+  fp16                     cross-entropy nan bpb, integer CDF 4.27550 bpb (+362.437 % vs fp32)  [61 s]
+
+========================================================================
+  4. Determinism of the integers the coder would see   [t+3.8 min]
+========================================================================
+  fp32                     fixed N=128: other rows changed              identical 100.000 %  first difference at -1
+  fp32                     fixed N=128: position 77 vs 3                identical 100.000 %  first difference at -1
+  fp32                     run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  fp32                     N=1 vs N=8, position 0                       identical   8.984 %  first difference at 0
+  fp32                     N=1 vs N=8, position 5                       identical   8.984 %  first difference at 0
+  fp32                     N=1 vs N=128, position 77                    identical   8.594 %  first difference at 0
+  fp32                     N=1 vs accuracy run (N=24)                   identical   9.375 %  first difference at 0
+  fp32                     prefill (B=2) vs step, segment 0, 4095 tokens identical   6.154 %  first difference at 0
+  fp16 gemm + fp32 scan    fixed N=128: other rows changed              identical 100.000 %  first difference at -1
+  fp16 gemm + fp32 scan    fixed N=128: position 77 vs 3                identical 100.000 %  first difference at -1
+  fp16 gemm + fp32 scan    run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  fp16 gemm + fp32 scan    N=1 vs N=8, position 0                       identical   0.391 %  first difference at 0
+  fp16 gemm + fp32 scan    N=1 vs N=8, position 5                       identical   0.391 %  first difference at 0
+  fp16 gemm + fp32 scan    N=1 vs N=128, position 77                    identical   0.781 %  first difference at 0
+  fp16 gemm + fp32 scan    N=1 vs accuracy run (N=24)                   identical   0.000 %  first difference at 0
+  fp16 gemm + fp32 scan    prefill (B=2) vs step, segment 0, 4095 tokens identical   0.317 %  first difference at 0
+  fp16                     fixed N=128: other rows changed              identical 100.000 %  first difference at -1
+  fp16                     fixed N=128: position 77 vs 3                identical 100.000 %  first difference at -1
+  fp16                     run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  fp16                     N=1 vs N=8, position 0                       identical 100.000 %  first difference at -1
+  fp16                     N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  fp16                     N=1 vs N=128, position 77                    identical 100.000 %  first difference at -1
+  fp16                     N=1 vs accuracy run (N=24)                   identical 100.000 %  first difference at -1
+  fp16                     prefill (B=2) vs step, segment 0, 4095 tokens identical 100.000 %  first difference at -1
+
+========================================================================
+  5. Throughput   [t+6.5 min]
+========================================================================
+  step    fp32                     N=1     layers    11.53 ms  head    0.64  pipeline    0.26  ->        80 tok/s       0.3 KB/s  $234.029/GB
+  step    fp32                     N=16    layers    11.92 ms  head    0.87  pipeline    0.29  ->      1224 tok/s       4.5 KB/s  $15.391/GB
+  step    fp32                     N=128   layers    33.45 ms  head    2.14  pipeline    1.62  ->      3440 tok/s      12.7 KB/s  $5.476/GB
+  step    fp32                     N=512   layers   122.61 ms  head    8.93  pipeline    6.06  ->      3721 tok/s      13.7 KB/s  $5.061/GB
+  step    fp32                     N=2048  layers   476.80 ms  head   37.39  pipeline   24.57  ->      3801 tok/s      14.0 KB/s  $4.955/GB
+  step    fp32                     N=4096  skipped: CUDA out of memory. Tried to allocate 786.00 MiB. GPU 0 has a total capacity of 14.56 GiB 
+  prefill fp32                     B=8   skipped: CUDA out of memory. Tried to allocate 192.00 MiB. GPU 0 has a total capacity of 14.56 GiB 
+  prefill fp32                     B=32  skipped: CUDA out of memory. Tried to allocate 1.50 GiB. GPU 0 has a total capacity of 14.56 GiB of
+  step    fp16 gemm + fp32 scan    N=1     layers    14.03 ms  head    0.35  pipeline    0.27  ->        68 tok/s       0.3 KB/s  $276.039/GB
+  step    fp16 gemm + fp32 scan    N=16    layers    15.28 ms  head    0.48  pipeline    0.30  ->       996 tok/s       3.7 KB/s  $18.913/GB
+  step    fp16 gemm + fp32 scan    N=128   layers    26.31 ms  head    0.56  pipeline    1.76  ->      4471 tok/s      16.5 KB/s  $4.212/GB
+  step    fp16 gemm + fp32 scan    N=512   layers    95.76 ms  head    1.38  pipeline    6.55  ->      4938 tok/s      18.2 KB/s  $3.814/GB
+  step    fp16 gemm + fp32 scan    N=2048  layers   378.79 ms  head    5.30  pipeline   25.57  ->      4999 tok/s      18.4 KB/s  $3.767/GB
+  step    fp16 gemm + fp32 scan    N=4096  skipped: CUDA out of memory. Tried to allocate 786.00 MiB. GPU 0 has a total capacity of 14.56 GiB 
+  prefill fp16 gemm + fp32 scan    B=8   skipped: CUDA out of memory. Tried to allocate 786.00 MiB. GPU 0 has a total capacity of 14.56 GiB 
+  prefill fp16 gemm + fp32 scan    B=32  skipped: CUDA out of memory. Tried to allocate 768.00 MiB. GPU 0 has a total capacity of 14.56 GiB 
+  step    fp16                     N=1     layers    12.65 ms  head    0.35  pipeline    0.29  ->        75 tok/s       0.3 KB/s  $250.410/GB
+  step    fp16                     N=16    layers    13.57 ms  head    0.50  pipeline    0.31  ->      1113 tok/s       4.1 KB/s  $16.919/GB
+  step    fp16                     N=128   layers    17.67 ms  head    0.55  pipeline    1.72  ->      6423 tok/s      23.7 KB/s  $2.932/GB
+  step    fp16                     N=512   layers    63.39 ms  head    1.28  pipeline    6.43  ->      7201 tok/s      26.6 KB/s  $2.615/GB
+  step    fp16                     N=2048  layers   252.53 ms  head    4.77  pipeline   24.79  ->      7260 tok/s      26.8 KB/s  $2.594/GB
+  step    fp16                     N=4096  layers   502.16 ms  head    9.35  pipeline   48.77  ->      7311 tok/s      27.0 KB/s  $2.576/GB
+  prefill                        fp16                   B=8   gemm   0.52 s  scan   9.57 s  head+pipeline   0.46 s ->      3105 tok/s      11.4 KB/s  $6.067/GB
+  prefill without the scan loop  fp16                   B=8   gemm   0.52 s  scan   9.57 s  head+pipeline   0.46 s ->     33326 tok/s     122.9 KB/s  $0.565/GB
+  prefill                        fp16                   B=32  gemm   2.59 s  scan  11.05 s  head+pipeline   1.85 s ->      8461 tok/s      31.2 KB/s  $2.226/GB
+  prefill without the scan loop  fp16                   B=32  gemm   2.59 s  scan  11.05 s  head+pipeline   1.85 s ->     29524 tok/s     108.9 KB/s  $0.638/GB
+
+DONE in 8.1 min

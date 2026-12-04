@@ -1,0 +1,25 @@
+variant,check,identical_fraction,first_difference_at
+fp32,fixed N=128: other rows changed,1.00000,-1
+fp32,fixed N=128: position 77 vs 3,1.00000,-1
+fp32,run to run (N=1 twice),1.00000,-1
+fp32,"N=1 vs N=8, position 0",0.08984,0
+fp32,"N=1 vs N=8, position 5",0.08984,0
+fp32,"N=1 vs N=128, position 77",0.08594,0
+fp32,N=1 vs accuracy run (N=24),0.09375,0
+fp32,"prefill (B=2) vs step, segment 0, 4095 tokens",0.06154,0
+fp16 gemm + fp32 scan,fixed N=128: other rows changed,1.00000,-1
+fp16 gemm + fp32 scan,fixed N=128: position 77 vs 3,1.00000,-1
+fp16 gemm + fp32 scan,run to run (N=1 twice),1.00000,-1
+fp16 gemm + fp32 scan,"N=1 vs N=8, position 0",0.00391,0
+fp16 gemm + fp32 scan,"N=1 vs N=8, position 5",0.00391,0
+fp16 gemm + fp32 scan,"N=1 vs N=128, position 77",0.00781,0
+fp16 gemm + fp32 scan,N=1 vs accuracy run (N=24),0.00000,0
+fp16 gemm + fp32 scan,"prefill (B=2) vs step, segment 0, 4095 tokens",0.00317,0
+fp16,fixed N=128: other rows changed,1.00000,-1
+fp16,fixed N=128: position 77 vs 3,1.00000,-1
+fp16,run to run (N=1 twice),1.00000,-1
+fp16,"N=1 vs N=8, position 0",1.00000,-1
+fp16,"N=1 vs N=8, position 5",1.00000,-1
+fp16,"N=1 vs N=128, position 77",1.00000,-1
+fp16,N=1 vs accuracy run (N=24),1.00000,-1
+fp16,"prefill (B=2) vs step, segment 0, 4095 tokens",1.00000,-1
