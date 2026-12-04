@@ -40,7 +40,7 @@ scripts/kaggle-status.sh --wait
 | Kernel | What it measures | State |
 |---|---|---|
 | `r124-linux-gate.py` (CPU) | cross-OS gate for the 64-bit coder and the R-118 host kernels: tests, goldens, enwik8 10 KB / 100 KB sha256 against the Windows values, scalar tier, a Windows archive decoded on Linux | three runs (ecd8bdd, f988839, 8d5a067); run 3 passes 17/17; results in `linux-gate-r124/` |
-| `fase21-host-split.py` version 2 | the run-1 configurations at commit ecd8bdd (after R-118) and the enwik8 scale curve through the plugin with the 64-bit coder | running; results go to `fase21-host-split-t4/run-2` |
+| `fase21-host-split.py` version 2 | the run-1 configurations at commit ecd8bdd (after R-118) and the enwik8 scale curve through the plugin with the 64-bit coder | ran on 2026-12-04 (216.5 min, most of it the curve); results in `fase21-host-split-t4/run-2` |
 | `short-message-bench.py` (CPU) | the 480 short messages of R-113 with the 64-bit coder (commit ecd8bdd) | ran (22 min); results in `short-message-bench/run-2` |
 
 Results go to `data/benchmark/results/fase21-host-split-t4/run-1` and `data/benchmark/results/two-level-head/run-1`

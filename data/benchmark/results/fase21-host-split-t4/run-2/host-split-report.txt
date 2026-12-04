@@ -1,0 +1,58 @@
+
+========================================================================
+  1. Source, build, weights, data   [t+0.0 min]
+========================================================================
+  commit ecd8bdd07343020e28f6e72c406def06720c4b6d
+Tesla T4, 15360 MiB, 580.178.04
+Tesla T4, 15360 MiB, 580.178.04
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) CPU @ 2.00GHz
+Thread(s) per core:                      2
+               total        used        free      shared  buff/cache   available
+Mem:              31           1          25           0           4          30
+
+========================================================================
+  2. Plugin (T4) — compress, timers on   [t+0.9 min]
+========================================================================
+  t4-compress-n12        N=12   tokens=36067 tok/s=572.3 wall/ts=1.7467 ms | A 0.4270 B 1.2200 other 0.1026 | host thread 1.558 (cdf 0.695, softmax 0.220) | ffi 1.1925 copy 0.0269 | kernels 1.1448 d2h 0.0476 | 
+    batch==single 3/3 (PASS)
+  t4-compress-n32        N=32   tokens=96086 tok/s=653.9 wall/ts=1.5288 ms | A 0.4434 B 0.9845 other 0.1020 | host thread 1.702 (cdf 0.683, softmax 0.219) | ffi 0.9455 copy 0.0386 | kernels 0.8965 d2h 0.0488 | 
+  t4-compress-n128       N=128  tokens=365546 tok/s=654.3 wall/ts=1.5284 ms | A 0.4404 B 0.9887 other 0.0996 | host thread 1.722 (cdf 0.688, softmax 0.220) | ffi 0.9476 copy 0.0412 | kernels 0.901 d2h 0.0466 | 
+    batch==single 3/3 (PASS)
+
+========================================================================
+  3. Plugin (T4) — decompress, timers on   [t+16.5 min]
+========================================================================
+  t4-decompress-n12      N=12   tokens=36067 tok/s=588.6 wall/ts=1.6996 ms | A 0.4214 B 1.2782 other 0.0000 | host thread 1.539 (cdf 0.679, softmax 0.214) | ffi 1.249 copy 0.028 | kernels 1.2013 d2h 0.0476 | 
+    batch roundtrip 12/12 (PASS)
+  t4-decompress-n128     N=128  tokens=365546 tok/s=692.1 wall/ts=1.4447 ms | A 0.4590 B 0.9848 other 0.0011 | host thread 1.792 (cdf 0.725, softmax 0.232) | ffi 0.9435 copy 0.0414 | kernels 0.8965 d2h 0.0469 | 
+    batch roundtrip 128/128 (PASS)
+
+========================================================================
+  4. Controls: plugin timer off (N=128), 2 pool threads (N=32)   [t+26.4 min]
+========================================================================
+  t4-compress-n128-notimer N=128  tokens=365546 tok/s=645.3 wall/ts=1.5495 ms | A 0.4563 B 0.9887 other 0.1045 | host thread 1.783 (cdf 0.720, softmax 0.232) | ffi 0.9477 copy 0.041 | kernels  d2h  | no extra stream synchronize
+  t4-compress-n32-2thr   N=32   tokens=96086 tok/s=608.8 wall/ts=1.6423 ms | A 0.5849 B 0.9512 other 0.1062 | host thread 1.142 (cdf 0.523, softmax 0.160) | ffi 0.9114 copy 0.0394 | kernels 0.861 d2h 0.0503 | 
+  t4-compress-n32-1thr   N=32   tokens=96086 tok/s=474.3 wall/ts=2.1085 ms | A 1.1053 B 0.8950 other 0.1082 | host thread 1.101 (cdf 0.502, softmax 0.154) | ffi 0.8584 copy 0.0367 | kernels 0.8045 d2h 0.0538 | 
+
+========================================================================
+  5. CPU Q8 lockstep on the same host (4 vCPU)   [t+41.9 min]
+========================================================================
+  cpu-q8-compress-n4     N=4    tokens=11939 tok/s=94.3 wall/ts=10.6039 ms | A 0.5277 B 9.9841 other 0.1005 | host thread 1.747 (cdf 0.799, softmax 0.233) | ffi  copy  | kernels  d2h  | 
+  cpu-q8-compress-n12    N=12   tokens=36067 tok/s=106.6 wall/ts=9.3770 ms | A 0.4824 B 8.7864 other 0.1081 | host thread 1.804 (cdf 0.752, softmax 0.234) | ffi  copy  | kernels  d2h  | 
+
+========================================================================
+  6. enwik8 scale curve through the plugin, 64-bit coder (R-124)   [t+49.6 min]
+========================================================================
+  t4-curve-compress      N=5    tokens=490296 tok/s=190.2 wall/ts=5.2585 ms | A 0.7871 B 4.3698 other 0.1016 | host thread 1.317 (cdf 0.593, softmax 0.181) | ffi 4.3459 copy 0.0231 | kernels  d2h  | 10 KB to 1 MB prefixes in one batch
+  t4-curve-decompress    N=5    tokens=490296 tok/s=194.3 wall/ts=5.1455 ms | A 0.7597 B 4.3847 other 0.0010 | host thread 1.264 (cdf 0.566, softmax 0.173) | ffi 4.3607 copy 0.0234 | kernels  d2h  | 
+    batch roundtrip 5/5 (PASS)
+    enwik8.10k         10240 ->     1180 B  0.9219 bpb  roundtrip PASS
+    enwik8.50k         51200 ->     6430 B  1.0047 bpb  roundtrip PASS
+    enwik8.100k       102400 ->    12301 B  0.9610 bpb  roundtrip PASS
+    enwik8.500k       512000 ->    59940 B  0.9366 bpb  roundtrip PASS
+    enwik8.1m        1048576 ->   123833 B  0.9448 bpb  roundtrip PASS
+  t4-curve-compress-2m   N=1    tokens=598877 tok/s=122.0 wall/ts=8.1968 ms | A 1.0722 B 7.0267 other 0.0980 | host thread 1.067 (cdf 0.496, softmax 0.153) | ffi 7.0025 copy 0.0225 | kernels  d2h  | 2 MB prefix alone, compress only
+    enwik8.2m        2097152 ->   253191 B  0.9658 bpb  roundtrip not run
+
+DONE in 216.5 min

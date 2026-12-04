@@ -22,9 +22,9 @@ condicionada a medida.
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
 | 1 | R-117 — medir: reparto del coste de host, aporte de cada componente del CM, pérdida de top-k y de cabeza de dos niveles | si las demás etapas merecen la pena | HECHO (2026-12-03; resumen al final de esta celda). Parte local medida (`fase21-baseline-2026-12-03.md`); reparto en T4 y cabeza de dos niveles con kernel enviado a Kaggle, en cola, (`fase21-r117-part2-2026-12-03.md`); el mismo día, más tarde: **reparto en T4 MEDIDO** (host 41.5 %, kernels 48 %, copias 5 %, resto 6 %; los kernels no se abaratan con el lote) y **cabeza de dos niveles MEDIDA: +12.7 % en el mejor caso, no cumple el umbral de +5 %** (R-122 sin apoyo) |
-| — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28. Cerrado el 2026-12-04: puerta Windows == Linux CUMPLIDA (Kaggle, 17/17) y tablas de referencia re-medidas (12 ficheros a 10 KB, 5 ficheros de industria enteros, 480 mensajes cortos); falta la curva de T4 (en ejecución) |
-| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | HECHO (2026-12-04) en su forma de salida idéntica: host 1.49 -> 0.92 ms por token-stream con 1 stream y 2.93 -> 1.59 con 12 (portátil), archivos idénticos byte a byte; no se pudo quitar un softmax sin cambiar el flujo. En CPU vale un 3-4 % de reloj como mucho; medida en T4 en ejecución (PROYECTADO 1.23x) |
-| 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | R-117 hecha: techo 1.71x aun perfecta, y las medidas predicen que la regla de parada salta tras ella sola; decisión del dueño |
+| — | R-124 — codificador de rango ancho (hallazgo de R-117) | MEDIDO en archivos reales: -3.2..-4.6 % de bytes en prosa, -13.2 % en facturae y -16.3 % en apache, a coste de cómputo cero | HECHO (2026-12-03): bit 7 de PROFILE, rango de 64 bits + CDF 2^28. Cerrado el 2026-12-04: puerta Windows == Linux CUMPLIDA (Kaggle, 17/17) y tablas de referencia re-medidas (12 ficheros a 10 KB, 5 ficheros de industria enteros, 480 mensajes cortos, curva de enwik8 en T4: 0.92-1.00 bpb hasta 2 MB) y ruta del plugin GPU verificada (lote == individual, roundtrip 128/128) |
+| 2 | R-118 — quitar el segundo softmax y las asignaciones por token (CPU) | ~1.3-1.5x de host a riesgo cero | HECHO (2026-12-04) en su forma de salida idéntica: host 1.49 -> 0.92 ms por token-stream con 1 stream y 2.93 -> 1.59 con 12 (portátil), archivos idénticos byte a byte; no se pudo quitar un softmax sin cambiar el flujo. En CPU vale un 3-4 % de reloj como mucho. **En T4, MEDIDO: 559 -> 654 tok/s con N=128 (1.17x)**, fase A 0.742 -> 0.440 ms; ~$28-32/GB (DERIVADO) |
+| 3 | R-119 — mezcla CM + softmax + CDF en el dispositivo (absorbe R-110) | si el producto deja de estar limitado por el host | Tras R-118 el techo baja a **1.40x aun perfecta** (919 tok/s; antes 1.71x) y exige tier numérico nuevo, CUDA y decodificador CPU de referencia; el host es ya el 29 % y los kernels el 59 %. Recomendación del autor: no construirla como está especificada; decisión del dueño |
 | 4 | R-120 — codificación en prefill por segmentos de 4096 tokens | coste de compresión en la zona de $0.15/GB | CONDICIONADA a R-119 |
 | 5 | R-121 — kernels de decodificación (estado BF16, tensor cores, N alto) | descompresión <= $1/GB | CONDICIONADA a R-120 |
 | 6 | R-122 — cabeza de salida factorizada destilada | -30 % FLOPs y ~110x menos trabajo sobre vocabulario; CPU de referencia | CONDICIÓN NO CUMPLIDA (2026-12-03): la cabeza de dos niveles medida en R-117 pierde +12.7 % en el mejor caso; cerrada salvo diseño distinto |
@@ -3286,7 +3286,14 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
     días distintos: indicativo). Microbanco: `cdf_from_logits` 0.665 -> 0.31-0.37 ms; los `gather` de AVX2 no
     ganan nada frente a cargas escalares de la tabla. En CPU la fase A pasa del 6.6 % al 4.7 % del reloj: la
     ganancia de tok/s (3-4 % como mucho) queda dentro del ruido de esta máquina
-  - **En T4**: kernel `fase21-host-split` versión 2 en ejecución. PROYECTADO: 559 -> ~690 tok/s (1.23x)
+  - **En T4 (MEDIDO, Kaggle, `data/benchmark/results/fase21-host-split-t4/run-2/`, una ejecución por
+    configuración)**: N=128 **559 -> 654 tok/s (1.17x)**, descompresión 574 -> 692; reloj por token-stream
+    1.789 -> 1.528 ms = fase A 0.440 (antes 0.742) + kernels 0.901 (0.858) + copias 0.088 + resto 0.100; hilo de
+    host 2.909 -> 1.722 ms. Los kernels varían un 5-17 % entre sesiones, que es el tamaño del efecto medido. En
+    el tier CPU del mismo host nada cambia (94 / 107 tok/s). batch == single 3/3 y roundtrip 128/128 por la ruta
+    del plugin. Coste DERIVADO: ~$28-32 por GB bruto (antes $33-38)
+  - **Consecuencia**: el host es el 29 % del token-stream y los kernels el 59 %. Techo de R-119 perfecta: 1.40x
+    (antes 1.71x); kernels infinitos con el host de hoy: 2.44x
   - **Criterio**: mismo sha256 en los ficheros de referencia (CUMPLIDO: enwik8, dickens, facturae y apache a
     10 KB, antes == después; F32 y `--coder 32` por las pruebas de integración con pesos reales); batch == single
     (CUMPLIDO); tier SIMD == tier escalar (CUMPLIDO, también en Linux); tok/s de host antes y después (CUMPLIDO)
@@ -3392,13 +3399,16 @@ R-114/R-115/R-116 propuestas, pendientes de decisión.
       +6 %) y el codificador no es la causa (-0.65 % y +0.83 % en los dos primeros); tampoco el reinicio, Q8 ni
       shuffle / delta. Esas cifras ya eran antiguas antes de R-124; sin bisecar. `sao` es el único fichero
       medido donde el codificador de 64 bits pierde (+0.83 %)
-  - **Abierto**: la curva de enwik8 en T4 y un archivo por la ruta del plugin GPU (kernel en ejecución); las
-    comprobaciones E2, E3 y E4 contra compresores CM públicos no se han repetido
+    - Curva de enwik8 en T4 (plugin F32, roundtrip 5/5 hasta 1 MB): 10 KB 0.9219, 50 KB 1.0047, 100 KB
+      0.9610, 500 KB 0.9366, 1 MB 0.9448, 2 MB 0.9658 (-3.1..-4.4 % frente a la curva del 2026-11-10)
+    - Ruta del plugin GPU con el codificador nuevo: lote == individual 3/3 (N=12 y N=128), roundtrip 128/128
+  - **Abierto**: las comprobaciones E2, E3 y E4 contra compresores CM públicos no se han repetido; las tablas
+    de RWKV y la de rendimiento de la Fase 19 siguen con el codificador anterior
   - 326 unit + 3 lint + 6 integración; con pesos reales 20/20 de `roundtrip.rs` y 2/2 de `api_parity.rs`
 
 **Estado de la fase**: ABIERTA el 2026-12-03. R-117 HECHA (parte local medida el mismo día; de las dos medidas
 de GPU, el reparto en T4 está MEDIDO — host 41.5 %, kernels 48 %, y predice que la regla de parada salta tras
-R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado) y cerrada el 2026-12-04 (puerta Windows == Linux cumplida, tablas re-medidas); R-118 HECHA el 2026-12-04 (salida idéntica, host 1.6-1.8x); R-119 a R-123 sin empezar.
+R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %: R-122 queda sin apoyo); R-124 HECHA el mismo día (formato cambiado) y cerrada el 2026-12-04 (puerta Windows == Linux cumplida, tablas re-medidas); R-118 HECHA el 2026-12-04 (salida idéntica, host 1.6-1.8x; T4 559 -> 654 tok/s); R-119 a R-123 sin empezar. Decisión del dueño pendiente: R-119 vale ya como mucho 1.40x (recomendación del autor: no construirla como está; si la fase sigue, el 59 % del tiempo está en los kernels, R-121).
 
 ---
 
@@ -3769,3 +3779,4 @@ R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %:
 | 2026-12-03 | **R-117: cabeza de dos niveles MEDIDA, resultado negativo** (Kaggle T4, `data/benchmark/results/two-level-head/run-1/`, `fase21-r117-part2-2026-12-03.md` sección 4). K = 224, nivel 2 exacto, nivel 1 destilado sobre el backbone congelado. Mejor variante (k-means + capa oculta): +12.7 % en enwik8, +13.2 % en enwik9 no visto, +28 % en dickens, 2.3-5.6x los bits en XML y logs; variante lineal barata +27 % en enwik8. El umbral de R-122 (<= +5 %) no se cumple en ningún fichero: R-122 queda cerrada salvo diseño distinto. La versión 1 del kernel falló por memoria de GPU (16 ventanas por lote en el scan de referencia). Con esto R-117 queda HECHA |
 | 2026-12-04 | **R-118 HECHA (salida idéntica)** (`docs/internal/research/fase21-r118-host-kernels-2026-12-04.md`). Exponenciales de los dos softmax del host vectorizadas con resultado bit a bit idéntico, CDF fusionada sin asignaciones por token: host 1.49 -> 0.92 ms por token-stream (1 stream) y 2.93 -> 1.59 (12 streams) en el portátil; mismo sha256 antes y después, batch == single, SIMD == escalar. No se pudo quitar un softmax sin cambiar el flujo. En CPU la ganancia de reloj es del 3-4 % como mucho. Commits ecd8bdd, f988839, 8d5a067 |
 | 2026-12-04 | **R-124 cerrada: puerta Windows == Linux CUMPLIDA y tablas re-medidas**. Kaggle (Linux, Xeon AVX2): mismos sha256 que Windows en enwik8 10 KB Q8 / F32 y 100 KB Q8, goldens, tier escalar y decodificación cruzada (17/17 en la tercera pasada; las dos primeras destaparon un fallo del arnés de pruebas en Linux y que los fixtures nuevos estaban ignorados por git). 12 ficheros a 10 KB: 8/12 frente a brotli, 9/12 frente a gzip, margen -53.3 %. Industria entera: -11..-17 % de bytes, roundtrip 5/5. Mensajes cortos: 20/30 frente a zstd + diccionario (antes 16). Las cifras antiguas de `x-ray` / `sao` / `ooffice` no se reproducen y la causa no es el codificador (sin bisecar) |
+| 2026-12-04 | **R-118 MEDIDA en T4** (Kaggle, `data/benchmark/results/fase21-host-split-t4/run-2/`): N=128 559 -> 654 tok/s (1.17x), descompresión 574 -> 692; fase A 0.742 -> 0.440 ms de reloj por token-stream, hilo de host 2.909 -> 1.722 ms; los kernels (0.90 ms) son ya el 59 % y varían un 5-17 % entre sesiones. Techo de R-119 perfecta: 1.40x (antes 1.71x). Coste DERIVADO ~$28-32/GB: el veredicto de la Fase 20 no cambia. Curva de enwik8 en T4 con el codificador de 64 bits: 0.9219 (10 KB) a 0.9658 (2 MB), roundtrip 5/5 hasta 1 MB por el plugin |

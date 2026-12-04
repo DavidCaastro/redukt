@@ -114,8 +114,8 @@ is within 0.06 % of the best on every file. `compress --coder 32` (single file) 
 for byte. **Closed 2026-12-04** (`docs/internal/research/fase21-r118-host-kernels-2026-12-04.md`): Windows == Linux
 MEASURED on Kaggle (Linux x86-64, Xeon with AVX2; enwik8 10 KB Q8 / F32 and 100 KB Q8 with the Windows sha256,
 goldens reproduced, scalar tier identical, a Windows archive decoded on Linux; 17/17, `linux-gate-r124/`), and the
-reference tables re-measured (12 files at 10 KB, five whole industry files, 480 short messages; the T4 curve is
-the only one still on the 32-bit coder). `sao` is the one measured file where the 64-bit coder is worse (+0.83 %).
+reference tables re-measured (12 files at 10 KB, five whole industry files, 480 short messages, the T4 enwik8
+curve); the GPU plugin path passes batch == single and roundtrip 128/128 with the new coder. `sao` is the one measured file where the 64-bit coder is worse (+0.83 %).
 PROFILE has no reserved bit left. It is ratio at zero compute and does not change the Fase 20 verdict. **R-117 host split on the T4, MEASURED
 2026-12-03** (Kaggle, `fase21-r117-part2-2026-12-03.md` section 3, `data/benchmark/results/fase21-host-split-t4/run-1/`;
 plugin F32, 4 vCPU, one run per configuration): per token-stream at N=128, **1.789 ms = host Phase A 0.742 (41.5 %)
@@ -141,8 +141,12 @@ single, SIMD == scalar, Windows == Linux. One softmax could NOT be removed witho
 the CDF, f32 for the CM), and three sequential 50,280-term sums remain (~0.15 ms). On CPU it is worth 3-4 % of
 wall-clock at most (Phase A 6.6 % -> 4.7 %). AVX2 gathers measured no faster than scalar table loads. With 12
 streams the CM buffers (biases + combine + update, 0.89 ms) now cost more than the two softmaxes (0.70 ms): the
-next identical-output candidate, not done. T4 measurement: kernel `fase21-host-split` version 2 running
-(PROJECTED 559 -> ~690 tok/s). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
+next identical-output candidate, not done. **On the T4 (MEASURED, Kaggle, `fase21-host-split-t4/run-2/`, one run):
+N=128 559 -> 654 tok/s (1.17x), decompress 574 -> 692; per token-stream 1.789 -> 1.528 ms = host Phase A 0.440
+(29 %, was 0.742) + GPU kernels 0.901 (59 %) + copies 0.088 + other 0.100**; the kernel time moves 5-17 % between
+sessions, the size of the effect. The CPU tier on the same host did not move. About $28-32 per raw GB (DERIVED):
+the verdict stands. **R-119 perfect is now worth at most 1.40x (was 1.71x)**; the author recommends not building
+it as specified (new numeric tier + CUDA + CPU reference for 1.4x) — owner's decision, not taken. Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
@@ -388,9 +392,9 @@ Use `--quant f32|q8|q4|auto` to force quantization, `--backbone rwkv|mamba|auto`
   3be9661a... [MEASURED: 2026-12-03 Windows, 2026-12-04 Linux, same bytes] — current reference; F32:
   **0.9219 BPB (1,180 B)**, sha256 f1bdf91d...
 - **compress (Mamba+CM Q8, enwik8 100 KB, R-124)**: **0.9636 BPB (12,334 B)** [MEASURED: 2026-12-03]
-- The entries below are the 32-bit coder (`compress --coder 32` reproduces them). The 12-file table and the
-  industry whole-file figures further down were re-measured on 2026-12-04; the RWKV, scale, T4 and Fase 19
-  tables were not.
+- The entries below are the 32-bit coder (`compress --coder 32` reproduces them). The 12-file table, the
+  industry whole-file figures and the T4 enwik8 curve further down were re-measured on 2026-12-04; the RWKV
+  tables and the Fase 19 table were not.
 - **compress (Mamba+CM F32, AZTH v5 + R-108 RESET_LOG2, `--bytes 10240`)**: 0.9648 BPB (1,235 B) [MEASURED: 2026-11-10]
   (current reference; 0.9641 before R-108 and 0.9633 under v4 — same coded stream, +1 B header each time)
 - **compress (Mamba+CM Q8, AZTH v5 + R-108)**: 0.9695 BPB (1,241 B; 0.9688 before R-108) [MEASURED: 2026-11-10]
@@ -465,6 +469,8 @@ again (apache 0.185 vs brotli 0.313, facturae 0.248 vs 0.395, UBL 0.235 vs 0.247
 syslog 0.2182, openssh 0.1753** (-11 % to -17 % in bytes; -51 %, -45 %, -17 %, -42 %, -51 % against brotli-11;
 E2 not re-run: paq8px was 27-41 % smaller than Mamba on such files with the old coder). Verified on the T4 tier (Kaggle, 56570a1): enwik8 curve 0.9648 (10 KB),
 1.0372 (50 KB), 0.9925 (100 KB), 0.9697 (500 KB), 0.9781 (1 MB), 0.9998 (2 MB) — 2.2x smaller than xz/brotli at 2 MB;
+with the 64-bit coder (T4, 2026-12-04, `fase21-host-split-t4/run-2/curve.csv`, roundtrip 5/5 up to 1 MB):
+**0.9219 (10 KB), 1.0047 (50 KB), 0.9610 (100 KB), 0.9366 (500 KB), 0.9448 (1 MB), 0.9658 (2 MB)**;
 industry whole files facturae 0.241, UBL 0.239, apache 0.185, syslog 0.245, openssh 0.201. Every headline Redukt figure is a 10 KB window inside the
 regime where the backbone still works. RWKV throughput: 60-69 tok/s. Mamba: ~15-34 tok/s (2026-10-31 binary).
 Scale CSV: `data/benchmark/results/scale-test-complete.csv`.

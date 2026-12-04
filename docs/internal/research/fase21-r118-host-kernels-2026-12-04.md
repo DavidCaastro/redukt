@@ -7,13 +7,16 @@
 > Labels: MEASURED, DERIVED (arithmetic on measured values), CODE (read in the source), PROJECTED, HYPOTHESIS.
 > Raw data: `data/benchmark/results/reference-tables-r124-2026-12-04/`, `linux-gate-r124/`,
 > `short-message-bench/run-2/`, `fase21-host-split-t4/run-2/`.
+> Every reference table of the project is now measured with the 64-bit coder except the RWKV tables, the Fase 19
+> throughput table and checks E2 / E3 / E4.
 
 ## 0. Result first — weak points before anything else
 
 1. **R-118 is a host-only gain and the host is not the wall on CPU.** Host thread time per token-stream fell from
    1.49 to 0.92 ms (1 stream) with byte-identical archives, but Phase A was 7-10 % of the CPU lockstep wall-clock
    and is now about 5 %: the CPU tier gains 3-4 % at most, below what this thermally limited laptop can resolve.
-   The gain only matters on the GPU tier (section 3).
+   On the T4 tier it is **559 -> 654 tok/s at N = 128 (1.17x)**, one run, with a kernel time that moves 5-17 %
+   between sessions (section 3). About $28-32 per raw GB instead of $33-38 (DERIVED): the verdict does not move.
 2. **One softmax could not be removed.** The CDF needs the f64 exponential and the CM update the f32 one; sharing
    them changes the coded stream. What was removed is the work around them. Three sequential sums over 50,280
    entries remain (their order is part of the stream): about 0.15 ms per token-stream that no identical-output
@@ -104,11 +107,74 @@ Gates (all MEASURED on the final build):
 
 ## 3. R-118 on the T4 tier
 
-NOT MEASURED YET. Kernel `fase21-host-split` version 2 (commit ecd8bdd) is running on Kaggle: the run-1
-configurations again, plus the enwik8 scale curve through the plugin with the 64-bit coder. PROJECTED from run 1
-and the laptop ratio (host thread time x 0.54 with twelve streams): Phase A 0.742 -> about 0.40 ms of wall per
-token-stream, total 1.789 -> about 1.45 ms, 559 -> about 690 tok/s (1.23x). This section is replaced by the
-measurement when the kernel finishes.
+MEASURED on Kaggle, kernel `fase21-host-split` version 2, commit ecd8bdd: Tesla T4 + 4 vCPU Xeon 2.0 GHz, the
+128 enwik8 windows of run 1, plugin F32, one run per configuration. Raw:
+`data/benchmark/results/fase21-host-split-t4/run-2/`. Run 1 (2026-12-03, before R-118) in brackets.
+
+### Wall-clock per token-stream (ms)
+
+| Run | tok/s | Total | Phase A (host) | GPU kernels | Device-to-host copy | Host copy | Other |
+|---|---|---|---|---|---|---|---|
+| compress N = 12 | 572 [519] | 1.747 [1.927] | 0.427 [0.763] | 1.145 [0.979] | 0.048 | 0.027 | 0.103 |
+| compress N = 32 | 654 [577] | 1.529 [1.735] | 0.443 [0.750] | 0.897 [0.794] | 0.049 | 0.039 | 0.102 |
+| **compress N = 128** | **654 [559]** | **1.528 [1.789]** | **0.440 [0.742]** | 0.901 [0.858] | 0.047 | 0.041 | 0.100 |
+| decompress N = 12 | 589 [557] | 1.700 [1.794] | 0.421 [0.729] | 1.201 [0.988] | 0.048 | 0.028 | 0.000 |
+| decompress N = 128 | 692 [574] | 1.445 [1.743] | 0.459 [0.795] | 0.897 [0.858] | 0.047 | 0.041 | 0.001 |
+| compress N = 128, plugin timer off | 645 [553] | 1.550 | 0.456 | — | — | 0.041 | 0.105 |
+| compress N = 32, 2 pool threads | 609 [543] | 1.642 | 0.585 [0.867] | 0.861 | 0.050 | 0.039 | 0.106 |
+| compress N = 32, 1 pool thread | 474 [367] | 2.109 | 1.105 [1.639] | 0.805 | 0.054 | 0.037 | 0.108 |
+| CPU Q8 lockstep, N = 4 / 12 | 94.3 / 106.6 [94.2 / 104.9] | 10.60 / 9.38 | 0.53 / 0.48 | — | — | — | 0.10 / 0.11 |
+
+Host thread time per token-stream at N = 128: **2.909 -> 1.722 ms (1.69x)**; `cdf` 1.275 -> 0.688, `softmax`
+0.879 -> 0.220. Checks inside the run: batch == single 3/3 at N = 12 and N = 128, batch roundtrip 12/12 and
+128/128 — on the plugin path, with the 64-bit coder: this is also the "archive through the GPU plugin" item that
+R-124 left open.
+
+### Reading
+
+1. **R-118 on the T4: 559 -> 654 tok/s at N = 128 (1.17x), 574 -> 692 on decompress (1.21x).** Phase A fell by
+   0.30 ms of wall, as projected (0.742 -> 0.440; the projection said about 0.40). The total fell by 0.26 ms
+   because the kernels of this session were 5 % slower than yesterday's (0.901 against 0.858 ms; at N = 12, 1.145
+   against 0.979): **the kernel figure moves by 5-17 % between sessions**, which is the size of the effect being
+   measured, so the 1.17x has that uncertainty. One run per configuration.
+2. **The host is now 29 % of a token-stream, the kernels 59 %** (41.5 % and 48 % before). The device call is
+   the larger wall by a factor of two.
+3. **On the CPU tier nothing moved** (94 / 107 tok/s against 94 / 105): Phase A is 5 % of the wall-clock there.
+4. Ceilings from the N = 128 row (DERIVED, each alone):
+
+| Change | Wall per token-stream | tok/s | Against today |
+|---|---|---|---|
+| Today (after R-118) | 1.528 ms | 654 | — |
+| R-119, perfect: Phase A entirely on the device at zero device cost | 1.088 ms | 919 | **1.40x** (was 1.71x before R-118) |
+| Kernels infinitely fast, host as today | 0.627 ms | 1,595 | 2.44x (was 1.92x) |
+| R-119 perfect + kernels 10x faster | 0.278 ms | about 3,600 | 5.5x |
+
+5. **Cost (DERIVED from the $33-38 per raw GB measured at 530-582 tok/s on 2026-11-11): about $28-32 per raw GB
+   at spot prices.** Two orders of magnitude above the value; the Fase 20 verdict stands.
+6. **R-119 is now worth at most 1.40x and needs a new numeric tier, CUDA work and a CPU reference decoder.** The
+   same host time can be attacked with identical output (the CM buffers, section 7) or with a declared top-K tier
+   (R-117: K = 4096 costs at most +0.5 % of bits); neither moves the 0.90 ms of kernels. The author's
+   recommendation, for the owner to decide: do not build R-119 as specified; if the phase continues, the next
+   measurable step is the kernels (R-121), which is where 59 % of the time is.
+
+### enwik8 scale curve through the plugin, 64-bit coder (MEASURED)
+
+Plugin F32, state reset 4096. 10 KB to 1 MB in one lockstep batch of five, roundtrip 5/5 through the plugin;
+2 MB alone, compress only. `run-2/curve.csv`.
+
+| Prefix | Archive | bpb | 32-bit coder (T4, 2026-11-10) | Change |
+|---|---|---|---|---|
+| 10 KB | 1,180 B | **0.9219** | 0.9648 | -4.4 % |
+| 50 KB | 6,430 B | **1.0047** | 1.0372 | -3.1 % |
+| 100 KB | 12,301 B | **0.9610** | 0.9925 | -3.2 % |
+| 500 KB | 59,940 B | **0.9366** | 0.9697 | -3.4 % |
+| 1 MB | 123,833 B | **0.9448** | 0.9781 | -3.4 % |
+| 2 MB | 253,191 B | **0.9658** | 0.9998 | -3.4 % |
+
+The 10 KB archive of the plugin has the size of the CPU F32 one (1,180 B) and another sha256 (`198aef0f…` against
+`f1bdf91d…`): the plugin is its own numeric tier, as before R-124; cross-tier identity (R-104) is not claimed.
+Single-stream throughput on the long files (122 tok/s at N = 1, 190 at N = 5) is the old picture: the device
+call costs 4.4-7.0 ms per row when few rows share it.
 
 ## 4. Windows == Linux with the 64-bit coder (MEASURED) — closes the open gate of R-124
 
@@ -229,7 +295,8 @@ Kaggle CPU kernel `short-message-bench` at commit ecd8bdd: the same 480 messages
    a handful of entries (CODE: `match_model.rs:46`, `run_model.rs:22`, `word_model.rs:73`); with twelve streams
    that side is now 56 % of the host time. It is a candidate follow-up (HYPOTHESIS: 0.3-0.5 ms per token-stream
    with twelve streams), not done.
-2. R-119 (probability pipeline on the device) buys less than it did yesterday: see section 3.
+2. R-119 (probability pipeline on the device) buys less than it did yesterday: at most 1.40x, against 1.71x
+   before R-118 (section 3). The author recommends not building it as specified; the owner decides.
 3. The stop rule as written ("if CLI tok/s stay flat with N after R-119, the phase stops") is still predicted to
    fire after R-119 alone, for the reason measured on 2026-12-03: the kernels cost the same per row at every N.
    Nothing in this document changes that; it only moves the host share.
