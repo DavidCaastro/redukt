@@ -34,14 +34,25 @@ Archives written on Linux (Kaggle, 4-vCPU Xeon, x86-64-v3, 2026-11-10, run `run-
 
 Tests: `golden_fixtures_are_pinned` pins the two hashes; `linux_reference_archives_match` (real weights)
 compresses `enwik8.10k` on the current machine with `--coder 32` (these archives predate R-124) and requires bytes
-4 onward to equal the Linux archive, then decodes the Linux archive. Verified on Windows x86-64 AVX2 on 2026-11-16
-and again on 2026-12-03 after R-124, both profiles.
+4 onward to equal the Linux archive, then decodes the Linux archive. Verified on Windows x86-64 AVX2 on 2026-11-16,
+on 2026-12-03 after R-124 and on 2026-12-04 after R-118, both profiles.
 
-**There is no Linux reference written with the 64-bit coder yet** (R-124, 2026-12-03): the cross-OS gate covers the
-model and the CDF arithmetic through the archives above, and the new coder is integer-only, but identity of a
-64-bit-coder archive between Windows and Linux has not been measured. Windows values to compare against when a
-Linux machine is available: `enwik8.10k` Q8 1,184 B sha256 `3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414`,
-F32 1,180 B sha256 `f1bdf91d3cba12882d18442fcbf04a0506f91fec9550fc49864f7113d65c880b`.
+### Linux references with the 64-bit coder (R-124)
+
+Written on Linux (Kaggle, 4-vCPU Xeon 2.2 GHz with AVX2, rustc 1.100.1, 2026-12-04, kernel `r124-linux-gate`,
+commit ecd8bdd; raw run in `data/benchmark/results/linux-gate-r124/run-1/`). They are byte-identical to the
+archives the same commit writes on Windows, magic included.
+
+| File | Bytes | sha256 | What |
+|---|---|---|---|
+| `enwik8.10k.q8.rdkt` | 1184 | `3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414` | `compress --quant q8` on Linux |
+| `enwik8.10k.f32.rdkt` | 1180 | `f1bdf91d3cba12882d18442fcbf04a0506f91fec9550fc49864f7113d65c880b` | `compress --quant f32` on Linux |
+
+`golden_fixtures_are_pinned` pins both hashes and PROFILE bit 7; `linux_reference_archives_match` compresses
+`enwik8.10k` with the defaults and requires the whole archive to equal the Linux one, then decodes the Linux archive.
+The same Kaggle run also checked, Linux against Windows: `golden.rdkt` and `golden-coder32.rdkt` reproduced byte for
+byte, enwik8 100 KB Q8 (12,334 B, sha256 `7172a652…`), the scalar tier (`REDUKT_NO_SIMD=1`) writing and decoding the
+same bytes, and a Windows-written archive decoding on Linux.
 
 History: until 2026-11-16 `golden.azth` was an RWKV v4 archive of 2026-10-29 (35 bytes, sha256
 `736a2024822ef712bf9847cffd2b1065f03f7f1de152329a02b816f71b6c3e21`) that no test read and that had stopped decoding (size mismatch;

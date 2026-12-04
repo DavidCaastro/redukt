@@ -6,15 +6,10 @@
 use std::path::Path;
 use std::process::Command;
 
+/// The `redukt` binary Cargo built for this test run (set by Cargo for integration tests; the
+/// former lookup next to the test executable did not find it on Linux, 2026-12-04).
 fn redukt_bin() -> std::path::PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    // test binary is in target/<profile>/deps/, go up to target/<profile>/
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.push(format!("redukt{}", std::env::consts::EXE_SUFFIX));
-    path
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_redukt"))
 }
 
 fn has_weights() -> bool {
@@ -287,6 +282,12 @@ fn golden_fixtures_are_pinned() {
         let a = std::fs::read(fixture(&format!("linux-x86_64/enwik8.10k.{}.azth", quant))).unwrap();
         assert_eq!(sha256_hex(&a), expected, "linux reference {} changed", quant);
     }
+    for (quant, expected) in LINUX_R124_SHA256 {
+        let a = std::fs::read(fixture(&format!("linux-x86_64/enwik8.10k.{}.rdkt", quant))).unwrap();
+        assert_eq!(sha256_hex(&a), expected, "linux R-124 reference {} changed", quant);
+        assert_eq!(&a[..5], b"RDKT\x05");
+        assert_eq!(a[13] & 0x80, 0x80, "{}: PROFILE bit 7 (WIDE_CODER)", quant);
+    }
     assert_eq!(std::fs::read(fixture("linux-x86_64/enwik8.10k")).unwrap().len(), 10240);
 }
 
@@ -294,6 +295,13 @@ fn golden_fixtures_are_pinned() {
 const LINUX_REFERENCE_SHA256: [(&str, &str); 2] = [
     ("q8", "d550671b4258c908d859b9159530a9db84e107aa525848f317cbbf3cb5886736"),
     ("f32", "fb07e20d4fff04b0a19559a35e3c29d1bd623cc09604f775aa41aa962fa3484f"),
+];
+
+/// Archives written on Linux x86-64 (Kaggle Xeon 2.2 GHz, 2026-12-04, commit ecd8bdd) with the 64-bit
+/// range coder of R-124: `compress --quant q8|f32` of `enwik8.10k`. Same bytes as on Windows.
+const LINUX_R124_SHA256: [(&str, &str); 2] = [
+    ("q8", "3be9661a7b467a8b2a8ee28673dde338ee8d069c1a5ea1e91855240b63dad414"),
+    ("f32", "f1bdf91d3cba12882d18442fcbf04a0506f91fec9550fc49864f7113d65c880b"),
 ];
 
 /// Cross-OS identity (R-104): compressing the same bytes here with the coder of those archives
@@ -323,6 +331,22 @@ fn linux_reference_archives_match() {
         let back = tmp.join(format!("{}.out", quant));
         assert!(decompress(&bin, &reference, &back), "{}: Linux archive does not decode", quant);
         assert_eq!(std::fs::read(&back).unwrap(), original, "{}: Linux archive decodes to other bytes", quant);
+    }
+    // R-124: the archives the encoder writes today are byte-identical to the Linux ones, magic included.
+    for (quant, _) in LINUX_R124_SHA256 {
+        let reference = fixture(&format!("linux-x86_64/enwik8.10k.{}.rdkt", quant));
+        let out = tmp.join(format!("{}.wide.rdkt", quant));
+        let status = Command::new(&bin)
+            .args(["compress", "--input", input.to_str().unwrap(),
+                   "--output", out.to_str().unwrap(), "--quant", quant])
+            .status()
+            .expect("failed to run compress");
+        assert!(status.success(), "{}: compress failed", quant);
+        assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&reference).unwrap(),
+                   "{}: archive differs from the Linux R-124 reference", quant);
+        let back = tmp.join(format!("{}.wide.out", quant));
+        assert!(decompress(&bin, &reference, &back), "{}: Linux R-124 archive does not decode", quant);
+        assert_eq!(std::fs::read(&back).unwrap(), original, "{}: Linux R-124 archive decodes to other bytes", quant);
     }
     std::fs::remove_dir_all(&tmp).ok();
 }
