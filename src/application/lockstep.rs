@@ -89,6 +89,10 @@ struct Active {
     error: Option<AzError>,
     started: Instant,
     io: Io,
+    /// R-131: what to record besides the output (None = nothing, the product path).
+    tap: Option<Tap>,
+    /// R-133: decode a pseudo-random stream as a sample of the model (no CRC, no inverse transforms).
+    sample: Option<Sampling>,
 }
 
 enum Io {
@@ -125,6 +129,95 @@ pub struct EncodeMeta {
 pub enum Admission {
     Encode { name: String, tokens: Vec<u32>, meta: EncodeMeta },
     Decode { name: String, stream: Vec<u8>, expected_crc: u32, hdr: HeaderInfo },
+    /// R-131 / R-133: an `Encode` or `Decode` with taps and / or sampling.
+    With(Box<Admission>, StreamOptions),
+}
+
+/// What a stream records besides its output (R-131). Nothing by default; a tap never changes a
+/// coded byte: it only reads what the coder already computed.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct TapSpec {
+    /// Code length of every token, in bits, under the CDF it was coded with.
+    pub bits: bool,
+    /// Token ids in coding order.
+    pub tokens: bool,
+    /// Sum of the backbone's final hidden vector over the forwards of the stream.
+    pub hidden: bool,
+    /// FNV-1a 64 over the bit patterns of every mixed logit vector the coder saw.
+    pub digest: bool,
+}
+
+impl TapSpec {
+    pub fn any(self) -> bool {
+        self.bits || self.tokens || self.hidden || self.digest
+    }
+}
+
+/// R-133: how a `Decode` admission samples instead of restoring a file.
+pub struct Sampling {
+    /// Logits are divided by this before the CDF is built (1.0 = the model's own distribution).
+    pub temperature: f32,
+    /// Tokens forced at the start of the stream (the prompt); they consume no coded bits.
+    pub prompt: Vec<u32>,
+}
+
+/// Options of an `Admission::With`.
+#[derive(Default)]
+pub struct StreamOptions {
+    pub tap: TapSpec,
+    pub sample: Option<Sampling>,
+}
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// What a tapped stream recorded (only the fields its `TapSpec` asked for are filled).
+pub struct Tap {
+    pub spec: TapSpec,
+    pub bits: Vec<f32>,
+    pub tokens: Vec<u32>,
+    /// Sum over `hidden_count` forwards; the last token of an encoded stream is never forwarded.
+    pub hidden_sum: Vec<f64>,
+    pub hidden_count: usize,
+    pub digest: u64,
+}
+
+impl Tap {
+    fn new(spec: TapSpec) -> Tap {
+        Tap { spec, bits: Vec::new(), tokens: Vec::new(), hidden_sum: Vec::new(), hidden_count: 0, digest: FNV_OFFSET }
+    }
+
+    /// Record the token just coded with `cdf`; `mixed` = the logits the CDF came from.
+    fn record(&mut self, tok: usize, cdf: &Cdf, mixed: Option<&[f32]>) {
+        if self.spec.tokens {
+            self.tokens.push(tok as u32);
+        }
+        if self.spec.bits {
+            let (lo, hi) = cdf.range(tok);
+            let share = (hi - lo) as f64 / cdf.total as f64;
+            self.bits.push(-share.log2() as f32); // libm-ok: reported code length, never coded
+        }
+        if let (true, Some(m)) = (self.spec.digest, mixed) {
+            let mut h = self.digest;
+            for x in m {
+                h = (h ^ x.to_bits() as u64).wrapping_mul(FNV_PRIME);
+            }
+            self.digest = h;
+        }
+    }
+
+    fn add_hidden(&mut self, hidden: &[f32]) {
+        if hidden.is_empty() {
+            return;
+        }
+        if self.hidden_sum.is_empty() {
+            self.hidden_sum = vec![0.0; hidden.len()];
+        }
+        for (s, &x) in self.hidden_sum.iter_mut().zip(hidden.iter()) {
+            *s += x as f64;
+        }
+        self.hidden_count += 1;
+    }
 }
 
 /// Outcome of one stream.
@@ -135,6 +228,8 @@ pub struct StreamResult {
     pub secs: f64,
     /// Output bytes (archive, or restored file) or the error.
     pub output: AzResult<Vec<u8>>,
+    /// R-131: what the stream recorded, when it was admitted with taps.
+    pub tap: Option<Tap>,
 }
 
 /// Aggregate statistics of one lockstep run.
@@ -196,7 +291,7 @@ pub fn run_lockstep<M: Backbone, T: BackendTokenizer>(
             match source() {
                 None => exhausted = true,
                 Some(Err(e)) => on_result(StreamResult {
-                    name: String::new(), input_bytes: 0, tokens: 0, secs: 0.0, output: Err(e),
+                    name: String::new(), input_bytes: 0, tokens: 0, secs: 0.0, output: Err(e), tap: None,
                 }),
                 Some(Ok(adm)) => {
                     states[i].reset();
@@ -255,6 +350,12 @@ pub fn run_lockstep<M: Backbone, T: BackendTokenizer>(
         }
         stats.forward_secs += t_b.elapsed().as_secs_f64();
         stats.steps += 1;
+        // R-131: hidden-vector tap (streams that just ran a forward, in slot order).
+        for (w, c) in works.iter_mut().zip(scratches.iter()) {
+            if let Some(t) = w.active.as_mut().and_then(|a| a.tap.as_mut()).filter(|t| t.spec.hidden) {
+                t.add_hidden(model.hidden(c));
+            }
+        }
 
         if stats.steps % 100 == 0 {
             if let Some(g) = governor {
@@ -284,11 +385,17 @@ fn reset_every_of(adm: &Admission) -> u64 {
     match adm {
         Admission::Encode { meta, .. } => reset_every_from_log2(meta.reset_log2),
         Admission::Decode { hdr, .. } => hdr.reset_every(),
+        Admission::With(inner, _) => reset_every_of(inner),
     }
 }
 
 fn admit(w: &mut Work, adm: Admission, v: usize) {
     let started = Instant::now();
+    let (adm, opts) = match adm {
+        Admission::With(inner, opts) => (*inner, opts),
+        plain => (plain, StreamOptions::default()),
+    };
+    let tap = opts.tap.any().then(|| Tap::new(opts.tap));
     let (name, cm, io) = match adm {
         Admission::Encode { name, tokens, meta } => {
             let cm = CmEnsemble::new(v, meta.ngram_scale, meta.bias_lr, meta.mix_eta, true);
@@ -301,9 +408,14 @@ fn admit(w: &mut Work, adm: Admission, v: usize) {
             let crc = crc32::CRC32_INIT;
             (name, cm, Io::Decode { dec, out, crc, expected_crc, written: 0, hdr })
         }
+        Admission::With(..) => {
+            w.active = None; // nested options are a caller bug: leave the slot empty
+            return;
+        }
     };
     w.name = name;
-    w.active = Some(Active { cm, pos: 0, next_token: 0, done: false, error: None, started, io });
+    let sample = opts.sample;
+    w.active = Some(Active { cm, pos: 0, next_token: 0, done: false, error: None, started, io, tap, sample });
 }
 
 /// Add the time since `*t` to `slot` and restart the lap (R-117 host sub-phase timers).
@@ -338,7 +450,11 @@ fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
             };
             let tok = tok as usize;
             if a.pos == 0 {
-                enc.encode_symbol(tok, &Cdf::uniform(v));
+                let cdf = Cdf::uniform(v);
+                enc.encode_symbol(tok, &cdf);
+                if let Some(tap) = a.tap.as_mut() {
+                    tap.record(tok, &cdf, None);
+                }
             } else {
                 a.cm.compute_biases(None);
                 lap(&mut t, &mut host[0]);
@@ -348,6 +464,9 @@ fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
                 lap(&mut t, &mut host[2]);
                 enc.encode_symbol(tok, &cdf);
                 lap(&mut t, &mut host[3]);
+                if let Some(tap) = a.tap.as_mut() {
+                    tap.record(tok, &cdf, Some(ensemble));
+                }
                 softmax_into(ensemble, probs);
                 lap(&mut t, &mut host[4]);
                 a.cm.update(probs, tok);
@@ -359,18 +478,43 @@ fn code_step<T: BackendTokenizer>(w: &mut Work, v: usize, tokenizer: &T) {
             a.done = a.pos >= tokens.len();
         }
         Io::Decode { dec, out, crc, written, hdr, .. } => {
+            // R-133: a prompt token is taken as given and consumes nothing from the stream.
+            let forced = a.sample.as_ref().and_then(|s| s.prompt.get(a.pos)).map(|&p| p as usize);
             let decoded = if a.pos == 0 {
-                dec.decode_symbol_checked(&Cdf::uniform(v), v)
+                let cdf = Cdf::uniform(v);
+                let r = match forced {
+                    Some(p) => Ok(p),
+                    None => dec.decode_symbol_checked(&cdf, v),
+                };
+                if let (Ok(sym), Some(tap)) = (&r, a.tap.as_mut()) {
+                    tap.record(*sym, &cdf, None);
+                }
+                r
             } else {
                 a.cm.compute_biases(None);
                 lap(&mut t, &mut host[0]);
                 a.cm.combine_into(ensemble, logits);
                 lap(&mut t, &mut host[1]);
-                let cdf = cdf_from_logits_with(ensemble, hdr.numeric_contract, hdr.coder);
+                let cdf = match a.sample.as_ref().map(|s| s.temperature).filter(|&temp| temp != 1.0) {
+                    Some(temp) => {
+                        let inv = 1.0 / temp;
+                        for (p, e) in probs.iter_mut().zip(ensemble.iter()) {
+                            *p = *e * inv;
+                        }
+                        cdf_from_logits_with(probs, hdr.numeric_contract, hdr.coder)
+                    }
+                    None => cdf_from_logits_with(ensemble, hdr.numeric_contract, hdr.coder),
+                };
                 lap(&mut t, &mut host[2]);
-                let r = dec.decode_symbol_checked(&cdf, v);
+                let r = match forced {
+                    Some(p) => Ok(p),
+                    None => dec.decode_symbol_checked(&cdf, v),
+                };
                 lap(&mut t, &mut host[3]);
                 if let Ok(sym) = r {
+                    if let Some(tap) = a.tap.as_mut() {
+                        tap.record(sym, &cdf, Some(ensemble));
+                    }
                     softmax_into(ensemble, probs);
                     lap(&mut t, &mut host[4]);
                     a.cm.update(probs, sym);
@@ -419,23 +563,28 @@ fn finish<T: BackendTokenizer>(w: &mut Work, _tokenizer: &T) -> StreamResult {
         Some(a) => a,
         None => return StreamResult {
             name, input_bytes: 0, tokens: 0, secs: 0.0,
-            output: Err(AzError::Format("lockstep: finish on empty slot".into())),
+            output: Err(AzError::Format("lockstep: finish on empty slot".into())), tap: None,
         },
     };
     let secs = a.started.elapsed().as_secs_f64();
     let tokens = a.pos;
+    let tap = a.tap;
     if let Some(e) = a.error {
-        return StreamResult { name, input_bytes: 0, tokens, secs, output: Err(e) };
+        return StreamResult { name, input_bytes: 0, tokens, secs, output: Err(e), tap };
     }
     match a.io {
         Io::Encode { enc, meta, tokens: toks } => {
             let output = encode_output(enc, &meta);
-            StreamResult { name, input_bytes: meta.total_bytes, tokens: toks.len(), secs, output }
+            StreamResult { name, input_bytes: meta.total_bytes, tokens: toks.len(), secs, output, tap }
         }
         Io::Decode { out, crc, expected_crc, written, hdr, .. } => {
             let input_bytes = hdr.total_bytes;
-            let output = decode_output(out, crc, expected_crc, written, &hdr);
-            StreamResult { name, input_bytes, tokens, secs, output }
+            // R-133: a sample has no original to check against; it is the decoded bytes as they are.
+            let output = match a.sample {
+                Some(_) => Ok(out),
+                None => decode_output(out, crc, expected_crc, written, &hdr),
+            };
+            StreamResult { name, input_bytes, tokens, secs, output, tap }
         }
     }
 }
@@ -602,7 +751,9 @@ fn compress_admission(
 }
 
 /// Load the model of a group and report per-stream memory.
-fn load_group_model(key: &GroupKey, opts: &BatchOptions, slots: usize) -> AzResult<(DynModel, DynTokenizer)> {
+pub(crate) fn load_group_model(
+    key: &GroupKey, opts: &BatchOptions, slots: usize,
+) -> AzResult<(DynModel, DynTokenizer)> {
     // R-109: with FFI v2 every lockstep stream gets its own device slot (`prepare_streams`);
     // a v1-only plugin (one global state) is rejected there for slots > 1 — never silently
     // interleaved (2026-11-10 Kaggle: 1.949 bpb vs 0.750 on CPU for the same 12 files).

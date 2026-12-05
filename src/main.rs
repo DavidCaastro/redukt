@@ -19,6 +19,10 @@ fn main() {
         "cm-ablate" => application::ablation::cmd_cm_ablate(&args[2..]),
         "benchmark" => application::benchmark::cmd_benchmark(&args[2..]),
         "mamba-eval" => application::codec::cmd_mamba_eval(&args[2..]),
+        "pack" => application::insight::cmd_pack(&args[2..]),
+        "unpack" => application::insight::cmd_unpack(&args[2..]),
+        "synth" => application::insight::cmd_synth(&args[2..]),
+        "similarity" => application::insight::cmd_similarity(&args[2..]),
         "api" => application::api::cmd_api(&args[2..]),
         "--help" | "-h" | "help" => { print_usage(); Ok(()) }
         other => {
@@ -47,6 +51,10 @@ fn print_usage() {
     eprintln!("  cm-eval     Spectral analysis of weight matrices");
     eprintln!("  cm-ablate   Code length per CM component and per top-K (Mamba, no output file)");
     eprintln!("  mamba-eval  Evaluate BPB with Mamba SSM backbone (no ensemble)");
+    eprintln!("  pack        Compress into independent segments (RDKS) + analytic sidecar files");
+    eprintln!("  unpack      Restore an RDKS container: all, a byte / segment range, or token ids");
+    eprintln!("  synth       Reproducible synthetic text sampled from the model with a seed");
+    eprintln!("  similarity  Code length of a file alone and after each reference file");
     eprintln!("  api         Start HTTP API server");
     eprintln!();
     eprintln!("Usage:");
@@ -59,6 +67,15 @@ fn print_usage() {
     eprintln!("  redukt benchmark   --input <FILE_OR_DIR> --output <JSON> [options]");
     eprintln!("  redukt cm-eval     --output <FILE> [--weights <DIR>]");
     eprintln!("  redukt cm-ablate   --input <FILE> [--bytes <N>] [--weights <DIR>] [--quant <L>] [--reset-every <N>]");
+    eprintln!("  redukt pack        --input <FILE> --output <FILE.rdks> [--segment-bytes <N>] [--split lines|bytes]");
+    eprintln!("                     [--emit <LIST>] [--format jsonl|csv] [--bytes <N>] [--jobs <N>]");
+    eprintln!("                     (or --input-dir <DIR> --output-dir <DIR>)");
+    eprintln!("  redukt unpack      --input <FILE.rdks> --output <FILE> [--segments <A:B> | --range <OFFSET:LENGTH>]");
+    eprintln!("                     [--emit bytes|tokens] [--jobs <N>]   |   --input <FILE.rdks> --list");
+    eprintln!("  redukt synth       --output <FILE> | --output-dir <DIR> --count <N>  [--seed <S>] [--bytes <N>]");
+    eprintln!("                     [--temperature <T>] [--prompt <TEXT> | --prompt-file <FILE>] [--keep-prompt]");
+    eprintln!("  redukt similarity  --input <FILE> --reference <FILE>... | --reference-dir <DIR>  [--bytes <N>]");
+    eprintln!("                     [--reference-bytes <N>] [--format csv|jsonl]");
     eprintln!("  redukt api         [--bind <ADDR>] [--port <PORT>] [--weights <DIR>] [--backbone <B>] [--quant <L>]");
     eprintln!();
     eprintln!("Options:");
@@ -104,6 +121,27 @@ fn print_usage() {
     eprintln!("                       header, so decompress always follows the archive. Mamba-130M degenerates");
     eprintln!("                       beyond ~16K tokens of context; the reset keeps whole-file BPB near 10 KB.");
     eprintln!("  --verbose, -v        Show per-phase timing breakdown");
+    eprintln!();
+    eprintln!("Analytic by-products (pack / unpack / synth / similarity; they also take --weights, --backbone,");
+    eprintln!("--quant, --numeric, --reset-every and --jobs; no RDKT archive byte changes):");
+    eprintln!("  --segment-bytes <N>  pack: nominal segment size (default 16384). Every segment is a whole RDKT");
+    eprintln!("                       archive, decodable alone; smaller = finer random access, worse ratio.");
+    eprintln!("  --split <MODE>       pack: lines (default: a segment ends at a line end) or bytes (fixed size)");
+    eprintln!("  --emit <LIST>        pack: comma list of sidecar files next to the container (default");
+    eprintln!("                       summary,segments): summary (.summary.json), segments and lines (code length");
+    eprintln!("                       per segment / line), tokens (.tokens.npy), bits (.token_bits.npy),");
+    eprintln!("                       embeddings (.embeddings.npy, Mamba on CPU), digest (64-bit logit digest),");
+    eprintln!("                       all, none. unpack: bytes (default) or tokens (.npy of token ids).");
+    eprintln!("  --format <F>         pack: jsonl (default) or csv tables; similarity: csv (default) or jsonl");
+    eprintln!("  --segments <A:B>     unpack: segments A..B-1 only;  --range <OFFSET:LENGTH>: those original bytes");
+    eprintln!("  --list               unpack: print the container index (no model is loaded)");
+    eprintln!("  --seed <S>           synth: seed of the pseudo-random stream (default 1; sample k uses S + k)");
+    eprintln!("  --count <N>          synth: number of samples, run in lockstep (needs --output-dir)");
+    eprintln!("  --temperature <T>    synth: logits are divided by T before sampling (default 1.0)");
+    eprintln!("  --prompt <TEXT>      synth: text every sample starts from (default: one newline);");
+    eprintln!("                       --prompt-file <FILE> reads it; --keep-prompt leaves it in the output");
+    eprintln!("  --reference <FILE>   similarity: repeatable; the last --reference-bytes (default 8192) of each");
+    eprintln!("                       are read before the first --bytes (default 4096) of the input");
     eprintln!();
     eprintln!("Environment:");
     eprintln!("  REDUKT_THREADS=N     Mamba GEMV/SSM worker threads incl. caller (default: all logical CPUs)");

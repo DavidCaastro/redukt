@@ -1022,6 +1022,11 @@ impl Backbone for MambaModel {
     fn stream_bytes(&self) -> usize {
         self.state_bytes() + self.scratch_bytes()
     }
+
+    /// The normed hidden vector the LM head read (`forward_layers_normed` leaves it in `x`).
+    fn hidden<'a>(&self, scratch: &'a MambaScratch) -> &'a [f32] {
+        &scratch.x
+    }
 }
 
 /// Weight-free Mamba for the unit tests of other modules (e.g. the API decoder).

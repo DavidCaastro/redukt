@@ -245,6 +245,14 @@ impl Backbone for DynModel {
         }
     }
 
+    /// R-131: only the Mamba family on CPU keeps its final hidden vector on the host.
+    fn hidden<'a>(&self, scratch: &'a DynScratch) -> &'a [f32] {
+        match (self, scratch) {
+            (Self::Mamba(m), DynScratch::Mamba(sc)) | (Self::MambaByte(m), DynScratch::MambaByte(sc)) => m.hidden(sc),
+            _ => &[],
+        }
+    }
+
     /// R-109: only the plugin has device-side per-stream state to allocate.
     fn prepare_streams(&self, n: usize) -> Result<(), String> {
         match self {

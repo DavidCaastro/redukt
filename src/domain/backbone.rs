@@ -183,6 +183,12 @@ pub trait Backbone: Sync {
         }
     }
 
+    /// R-131: final hidden vector of the last forward of the stream that owns `scratch`
+    /// (what the head turned into logits). Empty when the backbone does not expose it.
+    fn hidden<'a>(&self, _scratch: &'a Self::Scratch) -> &'a [f32] {
+        &[]
+    }
+
     /// Approximate bytes of one stream's state + scratch (0 = unknown).
     /// Used for the lockstep memory report (R-100).
     fn stream_bytes(&self) -> usize {
