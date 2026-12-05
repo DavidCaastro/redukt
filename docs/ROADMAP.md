@@ -5,6 +5,25 @@
 
 ---
 
+## Prioridad vigente (2026-12-05, segunda parte) — Fase 23: subproductos analíticos de la pasada de compresión
+
+**Qué pasó**: el dueño dejó el objetivo comercial de almacenamiento ("olvidemos lo de hacerlo comercial") y pidió
+buscar qué otro valor da el proceso que no den otros compresores y que facilite integrar los ficheros
+resultantes o sintetizados, en paralelo, en analítica e IA / ML; después pidió construirlo todo con parámetros
+de ejecución, sin costes y con las decisiones delegadas. Plan y decisiones:
+`docs/internal/research/fase23-analytic-byproducts-2026-12-05.md`.
+
+| Orden | Tarea | Qué da | Estado |
+|---|---|---|---|
+| 1 | R-131 — tomas en el motor lockstep | bits por token, ids de token, media del vector oculto, huella de los logits | PENDIENTE |
+| 2 | R-132 — `redukt pack` / `unpack` | contenedor `RDKS` de segmentos independientes + ficheros laterales (JSONL / CSV / `.npy`); decodificación paralela, por rango y a tokens | PENDIENTE |
+| 3 | R-133 — `redukt synth` | texto sintético reproducible desde una semilla | PENDIENTE |
+| 4 | R-134 — `redukt similarity` | longitud de código condicional (parecido entre documentos) | PENDIENTE |
+| 5 | R-135 — medidas de utilidad | sorpresa por línea como detector de anomalías; embeddings separando fuentes | PENDIENTE |
+
+**Reglas**: no cambia el formato RDKT ni un solo byte de ningún archivo; coste $0; nada de esto altera el
+veredicto de la Fase 20 sobre almacenamiento (cada subproducto cuesta la misma pasada del modelo).
+
 ## Prioridad vigente (2026-12-05) — Fase 22 DETENIDA por su regla de parada
 
 **Qué pasó**: el dueño pidió rehacer el producto desde cero con lo aprendido (coherencia matemática,
@@ -3580,6 +3599,39 @@ dueño (tarjeta mayor de pago o validación de mercado).
 
 ---
 
+## Fase 23: Subproductos analíticos de la pasada de compresión (R-131 → R-135)
+
+> **Origen**: petición del dueño (2026-12-05) tras detenerse la Fase 22: dejar el objetivo comercial y sacar del
+> proceso valor para analítica e IA / ML, con parámetros de ejecución.
+> **Informe**: `docs/internal/research/fase23-analytic-byproducts-2026-12-05.md`.
+> **Budget**: $0 (portátil; cuota gratuita de Kaggle solo si una medida la necesita).
+> **Regla**: sin cambios en el formato RDKT ni en los bytes de ningún archivo; todo se elige al ejecutar.
+
+- R-131: Tomas en el motor lockstep
+  - **Estado**: PENDIENTE
+  - **Qué**: registrar, solo si se pide, los bits de cada token codificado, los ids de token, la media del vector
+    oculto final del backbone (familia Mamba en CPU) y una huella de 64 bits de todos los logits
+  - **Criterio**: archivos idénticos byte a byte con y sin tomas; tests unitarios sobre el backbone simulado
+- R-132: `redukt pack` / `redukt unpack` — contenedor `RDKS` + ficheros laterales
+  - **Estado**: PENDIENTE
+  - **Qué**: partir la entrada en segmentos independientes (cada uno un archivo RDKT completo) con índice;
+    ficheros laterales por segmento, por línea y por token; decodificar todo, un rango o los tokens en paralelo
+  - **Criterio**: roundtrip idéntico; un rango decodifica solo sus segmentos; coste de ratio del troceo medido
+- R-133: `redukt synth` — texto sintético reproducible
+  - **Estado**: PENDIENTE
+  - **Criterio**: misma semilla -> mismos bytes con cualquier `--jobs`; SIMD == escalar
+- R-134: `redukt similarity` — longitud de código condicional
+  - **Estado**: PENDIENTE
+  - **Criterio**: una referencia de la misma fuente puntúa por encima de una ajena
+- R-135: Medidas de utilidad
+  - **Estado**: PENDIENTE
+  - **Criterio**: sorpresa por línea frente a un detector clásico en logs etiquetados; embeddings de segmento
+    separando fuentes; se informa el resultado sea cual sea
+
+**Estado de la fase**: ABIERTA el 2026-12-05.
+
+---
+
 ## Bugs conocidos
 
 #### BUG-001: Mamba BPE tokenizer roundtrip fails on binary+delta data
@@ -3957,3 +4009,4 @@ dueño (tarjeta mayor de pago o validación de mercado).
 | 2026-12-05 | **R-126 HECHA: el motor portátil da enteros idénticos entre GPU y CPU** (`exact-integer-probe/run-2/`, T4 frente al Xeon del mismo host, 359 KB): W8 A12 **-0.05 %** de bpb, 100 % de pasos idénticos entre dispositivos, formas de lote, filas y vecinos (el motor exacto con funciones de librería: 3.1 % frente a la CPU). El archivo deja de depender de la máquina. Coste en operaciones de PyTorch: 3,944-5,405 tok/s; la forma nativa se mide en R-128 (kernel en cola) |
 | 2026-12-05 | **R-127 y R-128 MEDIDAS; Fase 22 DETENIDA por su regla de parada** (`data/benchmark/results/kernel-ceiling-probe/run-2/`, T4). cuBLAS da productos exactos a velocidad de tensor cores (fp16 -> fp32 31-42 TFLOPS, int8 -> int32 41-70, iguales a int64); los kernels fusionados de capa son idénticos bit a bit a PyTorch y 19x más rápidos; la tubería sin división cuesta 0.00185 ms por fila (6 % sobre su criterio). **Paso sintético sostenido 20 s: 40,252 tok/s = $0.468/GB frente a 57,000 / $0.33**; la T4 queda limitada por potencia (1,485 -> 1,260 MHz) y ni el producto no exacto llega al umbral. R-129 y R-130 no se construyen. Recorrido del coste en la misma tarjeta: $28-32 (producto) -> $3.77 -> $0.95 -> $0.47. El veredicto de la Fase 20 sigue vigente; decisiones pendientes del dueño en "Prioridad vigente" |
 | 2026-12-05 | **Resumen de posición tras la Fase 22** (`docs/internal/research/position-after-fase22-2026-12-05.md`; nada nuevo medido): en ratio Redukt ya gana a brotli en texto, logs y XML (-17 % a -51 % en archivos enteros); en coste el producto está ~90x por encima del valor de los bytes ($28-32 frente a $0.33/GB) y el techo medido 1.4x ($0.47, sintético); no es único: ts_zip, Nacrith, estirpe Hutter 2026 y paq8px existen (cifras REPORTED), la categoría comercial sigue vacía; diferencias propias = empaquetado, contrato numérico en cabecera, formato y código abiertos |
+| 2026-12-05 | **Fase 23 abierta** (`docs/internal/research/fase23-analytic-byproducts-2026-12-05.md`): el dueño deja el objetivo comercial y pide valor para analítica e IA / ML. Siete subproductos de la pasada de compresión (sorpresa por token / línea / segmento, tokens, embedding por segmento, segmentos independientes con índice, texto sintético reproducible, huella de inferencia, longitud de código condicional) en cinco tareas R-131..R-135; sin cambios en el formato RDKT, coste $0, todo elegible al ejecutar |

@@ -209,7 +209,13 @@ alternatives; nothing new measured): `docs/internal/research/position-after-fase
 on a larger card, market validation first (ts_zip, REPORTED from its page on 2026-12-05, already offers RWKV 169M
 at up to 1 MB/s on an RTX 4090 with output that "does not depend on the exact GPU or CPU model"), or closing the
 storage line. Do not start engine work without one of them. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
-market not validated, ts_zip REPORTED near the same point). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
+market not validated, ts_zip REPORTED near the same point). **Fase 23 (opened 2026-12-05; `docs/internal/research/fase23-analytic-byproducts-2026-12-05.md`, ROADMAP Fase 23,
+R-131 to R-135):** the owner dropped the commercial storage goal and asked for the value the compression pass can
+give to analytics and AI / ML: surprisal per token / line / segment, token ids, segment embeddings, independent
+segments with an index, reproducible synthetic text, an inference digest and conditional code lengths, all
+selected at run time. Rules: no change to the RDKT format or to any archive byte, $0, and it does not change the
+Fase 20 verdict (every by-product costs one model pass).
+Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
