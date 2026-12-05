@@ -1,0 +1,45 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.14.0+cpu, device cpu
+  RWKV-4-Pile-169M-20220807-8023.pth: 12 layers, d = 768, vocab = 50277
+  enwik8: 600,000 bytes -> 162,972 tokens (3.687 bytes per token)
+
+========================================================================
+  2. Calibration and exactness   [t+0.6 min]
+========================================================================
+  85 product inputs calibrated on 16,384 tokens; 0.9999 quantiles from 0.604 to 38.1
+  exact W8 A8: column chunks per matrix {1: 85}; max |fp32 chunked - int64| = 0
+  exact W8 A10: column chunks per matrix {1: 73, 3: 6, 4: 6}; max |fp32 chunked - int64| = 0
+  exact W8 A12: column chunks per matrix {4: 45, 5: 27, 6: 1, 13: 7, 14: 5}; max |fp32 chunked - int64| = 0
+
+========================================================================
+  3. Ratio (backbone only, step mode, reset every segment)   [t+4.0 min]
+========================================================================
+  fp32                   integer CDF 1.03313 bpb (+0.000 % vs fp32)  [118 s]
+  exact W8 A8            integer CDF 1.07335 bpb (+3.893 % vs fp32)  [137 s]
+  exact W8 A10           integer CDF 1.05721 bpb (+2.331 % vs fp32)  [145 s]
+  exact W8 A12           integer CDF 1.05601 bpb (+2.215 % vs fp32)  [219 s]
+
+========================================================================
+  4. Determinism of the coder integers   [t+14.3 min]
+========================================================================
+  fp32                   run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  fp32                   N=1 vs N=8, position 5                       identical  12.500 %  first difference at 0
+  fp32                   N=1 vs N=16, position 9                      identical  12.500 %  first difference at 0
+  fp32                   N=1 vs N=16, position 3, other rows changed  identical  12.500 %  first difference at 0
+  exact W8 A8            run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A8            N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A8            N=1 vs N=16, position 9                      identical 100.000 %  first difference at -1
+  exact W8 A8            N=1 vs N=16, position 3, other rows changed  identical 100.000 %  first difference at -1
+  exact W8 A10           run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A10           N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A10           N=1 vs N=16, position 9                      identical 100.000 %  first difference at -1
+  exact W8 A10           N=1 vs N=16, position 3, other rows changed  identical 100.000 %  first difference at -1
+  exact W8 A12           run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A12           N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A12           N=1 vs N=16, position 9                      identical 100.000 %  first difference at -1
+  exact W8 A12           N=1 vs N=16, position 3, other rows changed  identical 100.000 %  first difference at -1
+
+DONE in 15.0 min

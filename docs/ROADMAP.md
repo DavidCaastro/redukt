@@ -19,7 +19,7 @@ Mamba) y no colapsa sin reinicio. Faltan 2.9x para el umbral de texto ($0.33/GB 
 | Orden | Tarea | Qué decide | Estado |
 |---|---|---|---|
 | 0 | R-125 — backbone de estado vectorial en T4 | si el muro de Mamba era el estado | HECHO (2026-12-04): 4x, +10.3 % bpb |
-| 1 | R-126 — enteros del codificador exactos por construcción (productos W8 x A-bits exactos en fp32, pipeline entero) | si el archivo es reproducible con cualquier lote y dispositivo, y cuánto ratio y velocidad cuesta | kernel `exact-integer-probe` en cola |
+| 1 | R-126 — enteros del codificador exactos por construcción (productos W8 x A-bits exactos en fp32, pipeline entero) | si el archivo es reproducible con cualquier lote y dispositivo, y cuánto ratio y velocidad cuesta | Parte local CUMPLIDA (2026-12-05): W8 A12 +0.10 % de bpb, W8 A10 +0.80 %, enteros idénticos entre formas de lote; GPU == CPU y tok/s con kernel en cola |
 | 2 | R-127 — pipeline entero barato (top-K o sumas acumuladas en dos niveles) | si cabeza + pipeline bajan del 38 % al 15 % del paso | sin empezar |
 | 3 | R-128 — kernels de producto (int8 en tensor cores, paso fusionado) medidos aislados | si la T4 llega a 57,000 tok/s equivalentes | sin empezar |
 | 4 | R-129 — motor en el producto (plugin CUDA + host Rust, BACKBONE y tier numérico nuevos, decodificador CPU de referencia) | producto | condicionada a R-128 |
@@ -3482,7 +3482,14 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
     la comparación con la referencia de Hugging Face lo detectó
 
 - R-126: Enteros exactos por construcción (puerta 1)
-  - **Estado**: kernel `exact-integer-probe` en la cola de GPU de Kaggle (2026-12-05)
+  - **Estado**: parte local MEDIDA y criterio cumplido (2026-12-05); parte de GPU (identidad GPU == CPU y
+    tok/s, 24 segmentos) con el kernel `exact-integer-probe` versión 2 en la cola de Kaggle
+  - **Resultado local (portátil, CPU, 2 segmentos = 30 KB de enwik8,
+    `data/benchmark/results/exact-integer-probe/local/`)**: pipeline entero solo 0.000 %; W8 A12 con recorte en
+    el máximo de calibración **+0.10 %**, W8 A10 **+0.80 %**, W8 A8 +8.8 %; con recorte en el cuantil 0.9999
+    +2.2 % a +3.9 % (la pérdida era el recorte: la activación máxima llega a 10.7x el cuantil); producto troceado
+    == producto int64 (diferencia 0); enteros del codificador 100 % idénticos entre N=1, N=8 y N=16, otras filas
+    y otros vecinos (el motor fp32: 12.5 %)
   - **Qué**: pesos W8 por fila de salida, activaciones A8 / A10 / A12 con escala calibrada, productos en fp32
     sobre operandos enteros troceados por columnas para que toda suma parcial quede por debajo de 2^24 (exacto en
     cualquier orden); logits en coma fija, exponencial por tabla, frecuencias en int64
@@ -3509,7 +3516,8 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
   - **Criterio**: coste por GB medido frente a ts_zip y paq8px; decir si queda un punto que ninguna herramienta
     gratuita ocupe
 
-**Estado de la fase**: ABIERTA el 2026-12-05. R-125 HECHA; R-126 con kernel en cola; resto sin empezar.
+**Estado de la fase**: ABIERTA el 2026-12-05. R-125 HECHA; R-126 con la parte local cumplida y la de GPU en
+cola; resto sin empezar.
 
 ---
 
@@ -3884,3 +3892,4 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
 | 2026-12-04 | **R-118, segundo paso: buffers del CM dispersos** (commit 1b8fbe2; el dueño delegó las decisiones). Salida idéntica bit a bit; host 1.67 -> 1.02 ms por token-stream con 12 streams en el portátil; **T4 N=128: 695 tok/s (559 al empezar el día), descompresión 753** (`fase21-host-split-t4/run-3/`). El host es el 25 % y los kernels el 62 %; techo de R-119 perfecta 1.33x. Decisión tomada con la delegación: medir el techo de la GPU con una sonda (`notebooks/gpu-ceiling-probe.py`) antes de construir R-119 / R-120 / R-121 |
 | 2026-12-04 | **Sonda del techo de la GPU MEDIDA** (Kaggle T4, `data/benchmark/results/gpu-ceiling-probe/run-1/`, una ejecución; PyTorch con softmax + CDF entera + búsqueda de intervalo en el dispositivo, sin CM). Productos en fp16 con scan en fp32: 0.000 % de pérdida de bpb; fp16 completo da NaN. Paso a paso: 3,801 tok/s (fp32) y **4,999 tok/s (mixto) a N=2048 = $3.77/GB**, saturado desde N=512; 4.7x los kernels del plugin por fila. Enteros del codificador idénticos entre ejecuciones y dentro de una forma de lote fija, **distintos entre formas de lote (8.6-9.4 % de pasos iguales) y entre prefill y paso (6.2 %)**. Sin medida válida de prefill (sin memoria). **Decisión (autor, con la delegación del dueño; reversible): R-119, R-120 y R-121 no se construyen; se cierra la parte de construcción de la Fase 21; veredicto de la Fase 20 vigente con medida propia** |
 | 2026-12-05 | **Fase 22 abierta** (petición del dueño: rehacer desde cero con lo aprendido, GPU aceptada, sin costes ocultos; `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`). **R-125 MEDIDA** (Kaggle T4, `data/benchmark/results/rwkv4-ceiling-probe/run-2/`, una ejecución): RWKV-4 Pile 169M con el arnés de la sonda de Mamba da 1.0199 bpb (+10.3 %), no colapsa sin reinicio y corre a **19,772 tok/s = $0.95/GB** (Mamba $3.77); faltan 2.9x para el umbral de texto. R-126 (enteros exactos por construcción) con kernel en cola. Regla de parada: > $0.33/GB en T4 tras R-126 + R-128 |
+| 2026-12-05 | **R-126, parte local MEDIDA** (portátil, CPU, RWKV-4 169M, 30 KB de enwik8; `data/benchmark/results/exact-integer-probe/local/`): productos sobre operandos enteros exactos en fp32 (troceados por columnas, cota < 2^24 comprobada por matriz) + pipeline de probabilidad entero. Pipeline entero 0.000 % de pérdida; **W8 A12 +0.10 %, W8 A10 +0.80 %** con recorte en el máximo (W8 A8 +8.8 %; recorte en cuantil 0.9999 +2.2..+3.9 %); **enteros del codificador idénticos entre formas de lote, filas y vecinos (fp32: 12.5 %)**. Pendiente en GPU: identidad GPU == CPU y tok/s (kernel en cola) |

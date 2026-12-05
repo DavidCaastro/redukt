@@ -173,8 +173,15 @@ harness and segments as the Mamba ceiling probe): RWKV-4 Pile 169M (Apache-2.0; 
 against Mamba's 590K) gives **1.0199 bpb on enwik8 (+10.3 % vs Mamba-130M), +0.6 % without reset (no collapse),
 19,772 tok/s with fp16 products = $0.95 per raw GB** (Mamba $3.77), saturated from N=512; layers 62 %, head 17 %,
 softmax + CDF 21 %; coder integers still depend on batch shape and row. 2.9x from the text threshold (57,000
-tok/s on a T4). R-126 (W8 x A-bit products exact in fp32 + integer pipeline; kernel `exact-integer-probe`) is
-queued. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
+tok/s on a T4). **R-126, laptop part MEASURED 2026-12-05**
+(`data/benchmark/results/exact-integer-probe/local/`, CPU, 30 KB of enwik8): matrix products on integer operands
+(W8 per row x A-bit activations) run in fp32 split into column chunks with every partial sum provably below 2^24,
+plus an integer probability pipeline (fixed-point logits, table exp, int64): the pipeline costs 0.000 %, **W8 A12
++0.10 % bpb and W8 A10 +0.80 %** when activations are clipped at the calibration maximum (A8 +8.8 %; clipping at
+the 0.9999 quantile costs +2.2..+3.9 % at any width), and **the coder integers are identical across batch shapes,
+rows and neighbours** (fp32: 12.5 %). GPU == CPU identity and the tok/s of the exact engine are not measured yet
+(kernel `exact-integer-probe` version 2 queued on Kaggle; `exp`, `sigmoid` and layer norm are still library
+floating point). Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
 market not validated, ts_zip REPORTED near the same point). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /

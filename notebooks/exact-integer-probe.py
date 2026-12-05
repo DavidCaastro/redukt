@@ -16,10 +16,13 @@ Design measured here:
 
 Questions:
   1. bpb lost by W8 with A8 / A10 / A12 activations and by the integer pipeline, against fp32 (1.0199 bpb).
+     Laptop finding (2 segments): clipping the activations at the 0.9999 quantile costs +2.2 % with A12;
+     clipping at the calibration maximum costs +0.10 %. Both are run here.
   2. are the coder integers identical across batch shapes, row positions, and between the GPU and the CPU?
   3. tok/s of the exact engine in step mode -> cost per raw GB.
 
-`SMOKE=1` runs the logic on a tiny random model on the CPU.
+`SMOKE=1` runs the logic on a tiny random model on the CPU. The ratio and the identity across batch shapes do not
+need a GPU: `LOCAL_ENWIK8=path ACC_SEGMENTS=2 DET_STEPS=64 DET_BIG=32 SKIP_THROUGHPUT=1` runs them on a laptop.
 
 Launch (repo root, after scripts/kaggle-setup.sh):
     cp notebooks/exact-integer-probe.py notebooks/exact-integer-probe/
@@ -47,7 +50,13 @@ WEIGHTS_FILE = "RWKV-4-Pile-169M-20220807-8023.pth"
 TOKENIZER_ID = "EleutherAI/gpt-neox-20b"
 ENWIK8_URL = "http://mattmahoney.net/dc/enwik8.zip"
 T_SEG = 64 if SMOKE else 4096
-ACC_SEGMENTS = 4 if SMOKE else 24        # the same 24 segments as gates 0 (Mamba and RWKV-4)
+ACC_SEGMENTS = int(os.environ.get("ACC_SEGMENTS", 4 if SMOKE else 24))   # 24 = the segments of gate 0
+LOCAL_ENWIK8 = os.environ.get("LOCAL_ENWIK8")
+DET_STEPS = int(os.environ.get("DET_STEPS", 48 if SMOKE else 256))
+DET_BIG = int(os.environ.get("DET_BIG", 16 if SMOKE else 128))
+# Engines besides fp32: "pipe" = fp32 forward + integer pipeline; "W:A:c" = exact engine with W-bit weights,
+# A-bit activations and clipping at the 0.9999 quantile (c = q) or at the calibration maximum (c = m).
+VARIANT_SPEC = os.environ.get("VARIANTS", "pipe,8:8:m,8:10:m,8:12:m,8:10:q").split(",")
 CAL_SEGMENTS = 2 if SMOKE else 4         # calibration text: the segments right after the scored ones
 CDF_TOTAL = 1 << 28
 EXACT = float(1 << 24)                   # fp32 holds every integer up to here
@@ -185,16 +194,24 @@ class Engine:
         return self.mm(hidden, self.head_w)
 
 
+class PipeEngine(Engine):
+    """fp32 forward with the integer pipeline: isolates what the fixed-point logits and the table cost."""
+
+    def head(self, hidden):
+        return torch.round(super().head(hidden).double() * LUT_STEP).long()
+
+
 class ExactEngine(Engine):
     """Same forward; every matrix product runs on integers that fp32 represents exactly."""
 
-    def __init__(self, w, device, act_bits, scales):
+    def __init__(self, w, device, act_bits, scales, w_bits=8):
         self.amax, self.scales, self.chunk_log = float((1 << (act_bits - 1)) - 1), scales, {}
+        self.wmax = float((1 << (w_bits - 1)) - 1)
         super().__init__(w, device)
 
     def matrix(self, w, key):
-        row_scale = 127.0 / w.abs().amax(dim=1, keepdim=True).clamp_min(1e-30)
-        wq = torch.round(w * row_scale)                                  # integers in [-127, 127]
+        row_scale = self.wmax / w.abs().amax(dim=1, keepdim=True).clamp_min(1e-30)
+        wq = torch.round(w * row_scale)                                  # integers in [-wmax, wmax]
         cols, chunks = w.shape[1], 1
         while True:                                                      # provable bound per chunk and row
             edges = [cols * c // chunks for c in range(chunks + 1)]
@@ -228,12 +245,13 @@ class ExactEngine(Engine):
 
 
 def calibrate(w, cal, device):
-    """Scale of every product input: the 0.9999 quantile of |x| on the calibration text (fp32 engine)."""
+    """Per product input, (0.9999 quantile, maximum) of |x| on the calibration text (fp32 engine)."""
     eng = Engine(w, device)
-    seen = {}
+    seen, top = {}, {}
 
     def tap(key, x):
         flat = x.abs().flatten()
+        top[key] = max(top.get(key, 0.0), float(flat.max()))
         seen.setdefault(key, []).append(flat[torch.randint(0, flat.numel(), (4096,), device=flat.device)].cpu())
 
     eng.tap = tap
@@ -245,7 +263,7 @@ def calibrate(w, cal, device):
     for key, parts in seen.items():
         v = torch.cat(parts)
         v = v[torch.randperm(v.numel())[:2_000_000]].float()
-        out[key] = max(float(torch.quantile(v, 0.9999)), 1e-6)
+        out[key] = (max(float(torch.quantile(v, 0.9999)), 1e-6), max(top[key], 1e-6))
     return out
 
 
@@ -282,7 +300,7 @@ def int_code(z, targets):
 
 def coded(eng, hidden, targets, rows=1024):
     """(low, freq, total) of `targets` with the pipeline of the engine, in row blocks (int64 is large)."""
-    code = int_code if isinstance(eng, ExactEngine) else float_code
+    code = float_code if type(eng) is Engine else int_code
     parts = [code(eng.head(hidden[a:a + rows]), targets[a:a + rows])[:3] for a in range(0, hidden.shape[0], rows)]
     return tuple(torch.cat([p[k] for p in parts]) for k in range(3))
 
@@ -302,16 +320,19 @@ def load_tokens(tok):
         ids = torch.randint(0, 512, (T_SEG * (ACC_SEGMENTS + CAL_SEGMENTS),), generator=g).tolist()
         return ids, [3] * len(ids)
     data = os.path.join(WORK_DIR, "data")
-    os.makedirs(data, exist_ok=True)
-    run(f"curl -sL --retry 3 {ENWIK8_URL} -o {data}/enwik8.zip && unzip -o -q {data}/enwik8.zip -d {data}")
-    raw = open(os.path.join(data, "enwik8"), "rb").read(600_000)
+    if LOCAL_ENWIK8:
+        raw = open(LOCAL_ENWIK8, "rb").read(600_000)
+    else:
+        os.makedirs(data, exist_ok=True)
+        run(f"curl -sL --retry 3 {ENWIK8_URL} -o {data}/enwik8.zip && unzip -o -q {data}/enwik8.zip -d {data}")
+        raw = open(os.path.join(data, "enwik8"), "rb").read(600_000)
+        for name in ("enwik8", "enwik8.zip"):
+            os.remove(os.path.join(data, name))
+        os.rmdir(data)
     text = raw.decode("utf-8", errors="ignore")
     enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
     ids = enc["input_ids"]
     nbytes = [len(text[a:b].encode("utf-8")) for a, b in enc["offset_mapping"]]
-    for name in ("enwik8", "enwik8.zip"):
-        os.remove(os.path.join(data, name))
-    os.rmdir(data)
     log(f"  enwik8: {len(text.encode('utf-8')):,d} bytes -> {len(ids):,d} tokens "
         f"({sum(nbytes) / len(ids):.3f} bytes per token)")
     return ids, nbytes
@@ -349,8 +370,8 @@ def accuracy(engines, segs, nbytes, device):
 
 def determinism(engines, cpu_engines, segs):
     section("4. Determinism of the coder integers")
-    steps = min(T_SEG - 1, 48 if SMOKE else 256)
-    big, far = (16, 7) if SMOKE else (128, 77)
+    steps = min(T_SEG - 1, DET_STEPS)
+    big, far = DET_BIG, DET_BIG * 3 // 5
     for name, eng in engines:
         def run_step(pad_to=1, position=0, pad_seg=1):
             toks = segs[[pad_seg % len(segs)] * pad_to].clone()
@@ -444,23 +465,32 @@ def main():
 
     section("2. Calibration and exactness")
     scales = calibrate(w, cal, device)
+    quant = [q for q, _ in scales.values()]
     log(f"  {len(scales)} product inputs calibrated on {cal.numel():,d} tokens; 0.9999 quantiles from "
-        f"{min(scales.values()):.3g} to {max(scales.values()):.3g}")
+        f"{min(quant):.3g} to {max(quant):.3g}; maximum / quantile up to "
+        f"{max(m / q for q, m in scales.values()):.1f}")
     engines, cpu_engines = [("fp32", Engine(w, device))], {}
-    for bits in (8, 10, 12):
-        name = f"exact W8 A{bits}"
-        eng = ExactEngine(w, device, bits, scales)
+    for spec in VARIANT_SPEC:
+        if spec == "pipe":
+            engines.append(("fp32 + int pipeline", PipeEngine(w, device)))
+            continue
+        wb, ab, clip = spec.split(":")
+        chosen = {k: v[clip == "m"] for k, v in scales.items()}
+        name = f"exact W{wb} A{ab}" + (" clip max" if clip == "m" else "")
+        eng = ExactEngine(w, device, int(ab), chosen, int(wb))
         engines.append((name, eng))
         log(f"  {name}: column chunks per matrix {dict(sorted(eng.chunk_log.items()))}; "
             f"max |fp32 chunked - int64| = {exactness_check(eng, device)}")
         if device.type == "cuda":
-            cpu_engines[name] = ExactEngine(w, torch.device("cpu"), bits, scales)
+            cpu_engines[name] = ExactEngine(w, torch.device("cpu"), int(ab), chosen, int(wb))
     if device.type == "cuda":
         cpu_engines["fp32"] = Engine(w, torch.device("cpu"))
     flush()
     accuracy(engines, segs, nbytes, device)
-    determinism(engines, cpu_engines, segs)
-    throughput(engines, device)
+    if not os.environ.get("SKIP_DETERMINISM"):
+        determinism(engines, cpu_engines, segs)
+    if not os.environ.get("SKIP_THROUGHPUT"):
+        throughput(engines, device)
     log(f"\nDONE in {(time.time() - T_START) / 60:.1f} min")
 
 

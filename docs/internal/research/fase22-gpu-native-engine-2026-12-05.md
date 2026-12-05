@@ -60,23 +60,51 @@ logit difference 8.8e-5, argmax 100 %).
 - **2.9x from the text threshold**, at a ratio 10 % worse than Mamba-130M (which lowers the value by about the
   same proportion of the bytes saved).
 
-## 4. Gate 1 — coder integers exact by construction (R-126)
+## 4. Gate 1 — coder integers exact by construction (R-126; laptop part MEASURED, GPU part queued)
 
-NOT MEASURED YET: kernel `exact-integer-probe` (`notebooks/exact-integer-probe.py`) is in the Kaggle GPU queue since 2026-12-05.
-Design: weights W8 per output row, activations A8 / A10 / A12 with a scale calibrated on other text (0.9999 quantile),
-products in fp32 on integer operands split into column chunks so that every partial sum stays below 2^24
-(checked per matrix, so each product is exact in any order), chunk results added in fp64; logits in fixed point
-(1/256 nat), table exponential, int64 frequencies. It reports the bpb lost against fp32, whether the coder
-integers are identical across batch shapes, row positions and between the GPU and the CPU, and the tok/s.
-Local smoke test (tiny random model, CPU): chunked fp32 == int64 product exactly; integers identical across
-batch shapes where the fp32 engine gives 0 %.
+`notebooks/exact-integer-probe.py`. Design: weights W8 per output row; activations A-bit with a fixed scale per
+product input, calibrated on other text (4 segments after the scored ones); products in fp32 on those integer
+operands, split into column chunks so that the largest possible partial sum of every chunk and row stays below
+2^24 (checked per matrix at load time, so each product is exact in any summation order); chunk results added in
+fp64; logits in fixed point (1/256 nat), table exponential, int64 frequencies and cumulative sums.
+
+**Laptop, CPU, RWKV-4 169M, first 2 segments of enwik8 (30 KB), `data/benchmark/results/exact-integer-probe/local/`:**
+
+| Engine | bpb | vs fp32 | Column chunks per matrix (85 matrices) |
+|---|---|---|---|
+| fp32 | 1.03313 | — | — |
+| fp32 forward + integer pipeline | 1.03313 | 0.000 % | — |
+| W8 A8, clip at the calibration maximum | 1.12432 | +8.83 % | 1 |
+| **W8 A10, clip at the maximum** | 1.04142 | **+0.80 %** | 1 (73 matrices), 3-4 (12) |
+| **W8 A12, clip at the maximum** | 1.03416 | **+0.10 %** | 4-6 (73), 13-14 (12) |
+| W8 A8 / A10 / A12, clip at the 0.9999 quantile | 1.07335 / 1.05721 / 1.05601 | +3.89 / +2.33 / +2.22 % | 1 / 1-4 / 4-14 |
+
+- **The integer pipeline is free** (0.000 %): fixed-point logits and a 5,632-entry table lose nothing measurable.
+- **The loss of the first attempt was the clipping, not the bit widths**: the largest activation is up to 10.7x
+  the 0.9999 quantile, and cutting it costs 2.2 % whatever the resolution. Clipping at the maximum, 12 bits lose
+  0.10 % and 10 bits 0.80 %; 8 bits are not enough (+8.8 %). W10 and W12 weights were not needed (and need
+  17-512 chunks per matrix).
+- **Exactness**: the chunked fp32 product equals an int64 product on saturated random inputs (difference 0) for
+  every variant.
+- **Identity across batch shapes (CPU, 48 steps, quantile variants — the construction is the same)**: the exact
+  engines give 100 % identical coder integers for N = 1 against N = 8 and N = 16, at other row positions and
+  with other rows changed; the fp32 engine gives 12.5 % on the same checks.
+
+**Criterion (<= +2 % bpb, identical integers): met on the laptop by W8 A10 and W8 A12 with maximum clipping.**
+Two segments are a small sample; the Kaggle run scores the 24 segments of gate 0.
+
+**Not measured yet (kernel `exact-integer-probe` version 2, in the Kaggle GPU queue):** identity between the GPU
+and the CPU (it depends on the library's `exp`, `sigmoid` and layer-norm reductions, which are not integer yet),
+and the tok/s of the exact engine. Expected cost of exactness (PROJECTED): the products run in fp32, so the
+starting point is the 10,424 tok/s of gate 0 and not the 19,772 of fp16; an int8 tensor-core product (R-128)
+is what would make the exact engine the fast one.
 
 ## 5. Gates ahead
 
 | Task | Gate | Passes if | State |
 |---|---|---|---|
 | R-125 | 0: vector-state backbone on the T4 | faster than Mamba by a multiple at <= +15 % bpb | DONE: 4x, +10.3 % |
-| R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | kernel queued |
+| R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | laptop part met (W8 A12 +0.10 %, W8 A10 +0.80 %; identical across shapes); GPU == CPU and tok/s queued |
 | R-127 | 2: cheap integer pipeline (top-K or two-level cumulative sums) | head + pipeline <= 15 % of the step | not started |
 | R-128 | 3: product kernels (int8 on tensor cores, fused step) measured in isolation | >= 57,000 tok/s-equivalent on a T4 | not started |
 | R-129 | 4: engine in the product (CUDA plugin + Rust host, new BACKBONE id and numeric tier, CPU reference decoder) | roundtrip + CRC, batch == single, GPU == CPU bytes | not started, conditional on R-128 |

@@ -1,0 +1,23 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.14.0+cpu, device cpu
+  RWKV-4-Pile-169M-20220807-8023.pth: 12 layers, d = 768, vocab = 50277
+  enwik8: 600,000 bytes -> 162,972 tokens (3.687 bytes per token)
+
+========================================================================
+  2. Calibration and exactness   [t+0.1 min]
+========================================================================
+  85 product inputs calibrated on 16,384 tokens; 0.9999 quantiles from 0.628 to 38.2; maximum / quantile up to 10.6
+  exact W8 A8 clip max: column chunks per matrix {1: 85}; max |fp32 chunked - int64| = 0
+  exact W8 A10 clip max: column chunks per matrix {1: 73, 3: 6, 4: 6}; max |fp32 chunked - int64| = 0
+
+========================================================================
+  3. Ratio (backbone only, step mode, reset every segment)   [t+3.4 min]
+========================================================================
+  fp32                   integer CDF 1.03313 bpb (+0.000 % vs fp32)  [110 s]
+  exact W8 A8 clip max   integer CDF 1.12432 bpb (+8.827 % vs fp32)  [130 s]
+  exact W8 A10 clip max  integer CDF 1.04142 bpb (+0.803 % vs fp32)  [137 s]
+
+DONE in 9.7 min
