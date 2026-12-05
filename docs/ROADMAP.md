@@ -3500,7 +3500,8 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
   - **Motor portátil (2026-12-05, `local/run-4-portable-engine.txt`)**: sin `exp`, `sigmoid` ni reducciones de
     layer norm de librería (polinomio con operaciones IEEE sueltas, potencia de dos por los bits del exponente,
     estadísticas con sumas enteras): W8 A12 **+0.08 %**, W8 A10 +0.95 %; idéntico entre formas de lote en el
-    modelo diminuto. La identidad GPU == CPU queda garantizada por construcción (DERIVADO) y se comprueba en la
+    modelo diminuto. Con escalas calibradas en enwik8 y puntuando `dickens` (31 KB): **+0.42 %**
+    (`local/run-5-dickens-enwik8-calibration.txt`), dentro del criterio. La identidad GPU == CPU queda garantizada por construcción (DERIVADO) y se comprueba en la
     versión 3 del kernel, que entra cuando salga la 2 (límite de dos sesiones de GPU en Kaggle)
 
 - R-127: Pipeline entero barato (puerta 2)

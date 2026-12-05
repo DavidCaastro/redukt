@@ -12,5 +12,6 @@ section 4.
 | `local/run-2-pipeline-and-max-clip.txt` | `VARIANTS=pipe,8:12:m,10:12:q,12:12:q SKIP_DETERMINISM=1` | integer pipeline alone 0.000 %; W8 A12 clipped at the maximum +0.10 %; stopped before W10 / W12 (17-512 chunks per matrix, not needed) |
 | `local/run-3-max-clip-a8-a10.txt` | `VARIANTS=8:8:m,8:10:m SKIP_DETERMINISM=1` | W8 A8 +8.8 %, W8 A10 +0.80 % |
 | `local/run-4-portable-engine.txt` | `VARIANTS=pipe2,8:12:m:p,8:10:m:p SKIP_DETERMINISM=1` (script with the portable engine) | division-free pipeline -0.004 %; portable engine (no library exp / sigmoid / layer-norm reductions) W8 A12 +0.08 %, W8 A10 +0.95 %; two-level decoder search finds the token |
+| `local/run-5-dickens-enwik8-calibration.txt` | `LOCAL_ENWIK8=dickens LOCAL_CAL=enwik8 VARIANTS=8:12:m:p SKIP_DETERMINISM=1` | scales calibrated on enwik8, scored on 31 KB of `dickens`: fp32 0.83985 bpb, portable W8 A12 +0.42 % |
 
 The GPU run (24 segments, GPU == CPU identity, tok/s) goes to `run-1/` when the Kaggle kernel completes.

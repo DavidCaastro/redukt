@@ -57,6 +57,7 @@ ENWIK8_URL = "http://mattmahoney.net/dc/enwik8.zip"
 T_SEG = 64 if SMOKE else 4096
 ACC_SEGMENTS = int(os.environ.get("ACC_SEGMENTS", 4 if SMOKE else 24))   # 24 = the segments of gate 0
 LOCAL_ENWIK8 = os.environ.get("LOCAL_ENWIK8")
+LOCAL_CAL = os.environ.get("LOCAL_CAL")  # calibrate on the start of another file instead of the next segments
 DET_STEPS = int(os.environ.get("DET_STEPS", 48 if SMOKE else 256))
 DET_BIG = int(os.environ.get("DET_BIG", 16 if SMOKE else 128))
 # Engines besides fp32: "pipe" = fp32 forward + integer pipeline; "W:A:c" = exact engine with W-bit weights,
@@ -406,14 +407,14 @@ def run(cmd):
     return r.stdout
 
 
-def load_tokens(tok):
+def load_tokens(tok, path=LOCAL_ENWIK8):
     if SMOKE:
         g = torch.Generator().manual_seed(1)
         ids = torch.randint(0, 512, (T_SEG * (ACC_SEGMENTS + CAL_SEGMENTS),), generator=g).tolist()
         return ids, [3] * len(ids)
     data = os.path.join(WORK_DIR, "data")
-    if LOCAL_ENWIK8:
-        raw = open(LOCAL_ENWIK8, "rb").read(600_000)
+    if path:
+        raw = open(path, "rb").read(600_000)
     else:
         os.makedirs(data, exist_ok=True)
         run(f"curl -sL --retry 3 {ENWIK8_URL} -o {data}/enwik8.zip && unzip -o -q {data}/enwik8.zip -d {data}")
@@ -425,7 +426,7 @@ def load_tokens(tok):
     enc = tok(text, add_special_tokens=False, return_offsets_mapping=True)
     ids = enc["input_ids"]
     nbytes = [len(text[a:b].encode("utf-8")) for a, b in enc["offset_mapping"]]
-    log(f"  enwik8: {len(text.encode('utf-8')):,d} bytes -> {len(ids):,d} tokens "
+    log(f"  {os.path.basename(path or 'enwik8')}: {len(text.encode('utf-8')):,d} bytes -> {len(ids):,d} tokens "
         f"({sum(nbytes) / len(ids):.3f} bytes per token)")
     return ids, nbytes
 
@@ -566,7 +567,8 @@ def main():
     BYTES_PER_TOKEN[0] = sum(nbytes) / len(nbytes)
     n = ACC_SEGMENTS * T_SEG
     segs = torch.tensor(ids[:n], device=device).view(ACC_SEGMENTS, T_SEG)
-    cal = torch.tensor(ids[n:n + CAL_SEGMENTS * T_SEG], device=device).view(CAL_SEGMENTS, T_SEG)
+    cal_ids = load_tokens(tok, LOCAL_CAL)[0] if LOCAL_CAL else ids[n:]
+    cal = torch.tensor(cal_ids[:CAL_SEGMENTS * T_SEG], device=device).view(CAL_SEGMENTS, T_SEG)
 
     section("2. Calibration and exactness")
     scales = calibrate(w, cal, device)

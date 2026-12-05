@@ -108,6 +108,12 @@ in the kernel).
 | **portable W8 A12** | 1.03395 | **+0.08 %** |
 | portable W8 A10 | 1.04296 | +0.95 % |
 
+**Scales calibrated on one text, used on another** (`local/run-5-dickens-enwik8-calibration.txt`): a product
+ships fixed scales, so the engine was calibrated on the first 16,384 tokens of enwik8 and scored on the first 2
+segments of `dickens` (31 KB): fp32 0.83985 bpb, portable W8 A12 0.84337 = **+0.42 %** (in-domain it was
++0.08 %). Inside the +2 % criterion; the scales do carry some of the calibration text, so the product
+calibration set must be broad.
+
 On the tiny random model the portable engine gives 100 % identical integers across N = 1 / 8 / 16, rows and
 neighbours. As PyTorch operations it is 3-4x slower than the exact engine (every polynomial step is a pass over
 the tensor); that cost belongs to the op-by-op form, not to the arithmetic (gate 3 measures it fused).
