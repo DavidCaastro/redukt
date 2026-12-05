@@ -5,7 +5,35 @@
 
 ---
 
-## Prioridad vigente (2026-12-03) — ver Fase 21
+## Prioridad vigente (2026-12-05) — ver Fase 22
+
+**Qué cambia**: el dueño pide rehacer el producto en una versión nueva desde cero con lo aprendido (coherencia
+matemática, paralelizable, sin exigir CPU / edge) hasta encontrar un punto de coste / beneficio viable, sin
+costes ocultos (nada de despliegues en la nube ni medidas de pago: portátil y cuota gratuita de Kaggle, $0).
+Informe: `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`.
+
+**Evidencia nueva (MEDIDA, T4, una ejecución)**: con el mismo arnés que dio $3.77/GB a Mamba-130M, RWKV-4 Pile
+169M (Apache-2.0, estado recurrente 13x menor) da **19,772 tok/s = $0.95/GB a 1.020 bpb** (+10.3 % frente a
+Mamba) y no colapsa sin reinicio. Faltan 2.9x para el umbral de texto ($0.33/GB = 57,000 tok/s en T4).
+
+| Orden | Tarea | Qué decide | Estado |
+|---|---|---|---|
+| 0 | R-125 — backbone de estado vectorial en T4 | si el muro de Mamba era el estado | HECHO (2026-12-04): 4x, +10.3 % bpb |
+| 1 | R-126 — enteros del codificador exactos por construcción (productos W8 x A-bits exactos en fp32, pipeline entero) | si el archivo es reproducible con cualquier lote y dispositivo, y cuánto ratio y velocidad cuesta | kernel `exact-integer-probe` en cola |
+| 2 | R-127 — pipeline entero barato (top-K o sumas acumuladas en dos niveles) | si cabeza + pipeline bajan del 38 % al 15 % del paso | sin empezar |
+| 3 | R-128 — kernels de producto (int8 en tensor cores, paso fusionado) medidos aislados | si la T4 llega a 57,000 tok/s equivalentes | sin empezar |
+| 4 | R-129 — motor en el producto (plugin CUDA + host Rust, BACKBONE y tier numérico nuevos, decodificador CPU de referencia) | producto | condicionada a R-128 |
+| 5 | R-130 — cara a cara en prosa con ts_zip y paq8px, coste por GB medido | si queda algo que ofrecer | condicionada a R-129 |
+
+**Regla de parada**: si tras R-126 + R-128 el coste medido en T4 sigue por encima de $0.33 por GB bruto, la fase
+se detiene y se documenta; una tarjeta mayor es un recurso de pago y no se mide sin aprobación expresa del dueño.
+
+**Lo que NO cambia**: el valor es solo prosa (E2 / E3), el mercado sigue sin validar (R-116) y ts_zip ya ocupa
+un punto cercano (cifra de terceros). El veredicto de la Fase 20 sigue vigente hasta medir R-128.
+
+---
+
+## Prioridad anterior (2026-12-03) — ver Fase 21
 
 **Qué cambia**: el dueño pide una ruta para romper el muro de coste. La revisión del 2026-12-03
 (`docs/internal/research/cost-wall-plan-2026-12-03.md`) concluye que el muro no es físico sino del pipeline:
@@ -3430,6 +3458,61 @@ R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %:
 
 ---
 
+## Fase 22: Motor nativo de GPU rehecho desde lo medido (R-125 → R-130)
+
+> **Origen**: petición del dueño (2026-12-04 / 05) tras cerrar la construcción de la Fase 21.
+> **Informe**: `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`.
+> **Budget**: $0 (portátil + cuota gratuita de Kaggle). Sin despliegues en la nube ni hardware alquilado.
+> **Regla de parada**: coste medido en T4 > $0.33/GB tras R-126 + R-128 -> la fase se detiene.
+
+**Diseño (derivado de lo medido)**: ecuación de coste primero; estado recurrente vectorial; segmentos
+independientes (todo el paralelismo es entre segmentos y entre filas de cada capa: dentro de un segmento la
+decodificación es secuencial por definición); enteros exactos donde mira el codificador; pesos preentrenados
+antes de entrenar nada; sin CM en el dispositivo al principio.
+
+- R-125: Backbone de estado vectorial en T4 (puerta 0)
+  - **Estado**: HECHO (2026-12-04)
+  - **Resultado (MEDIDO, `data/benchmark/results/rwkv4-ceiling-probe/run-2/`, una ejecución)**: RWKV-4 Pile 169M,
+    PyTorch, pipeline de probabilidad en el dispositivo, sin CM. 1.0199 bpb en 359 KB de enwik8 (+10.3 % frente a
+    Mamba-130M 0.9246 en los mismos segmentos); sin reinicio +0.6 % (no colapsa); productos en fp16 sin pérdida;
+    10,424 tok/s en fp32 y **19,772 en fp16 = $0.95/GB** (Mamba: 4,999 = $3.77), saturado desde N=512. Reparto por
+    fila: capas 62 %, cabeza 17 %, softmax + CDF 21 %. Enteros del codificador distintos entre formas de lote y
+    según la fila
+  - **Nota**: la versión 1 del kernel cargó otro fichero del repositorio de pesos (variante 4b) y se descartó;
+    la comparación con la referencia de Hugging Face lo detectó
+
+- R-126: Enteros exactos por construcción (puerta 1)
+  - **Estado**: kernel `exact-integer-probe` en la cola de GPU de Kaggle (2026-12-05)
+  - **Qué**: pesos W8 por fila de salida, activaciones A8 / A10 / A12 con escala calibrada, productos en fp32
+    sobre operandos enteros troceados por columnas para que toda suma parcial quede por debajo de 2^24 (exacto en
+    cualquier orden); logits en coma fija, exponencial por tabla, frecuencias en int64
+  - **Criterio**: <= +2 % de bpb frente a fp32; enteros idénticos entre formas de lote, filas y GPU / CPU
+  - **Prueba local (modelo diminuto, CPU)**: producto troceado == producto int64; enteros idénticos entre formas
+    de lote donde el motor fp32 da 0 %
+
+- R-127: Pipeline entero barato (puerta 2)
+  - **Estado**: sin empezar
+  - **Criterio**: cabeza + pipeline <= 15 % del paso (hoy 38 %) con la misma exactitud
+
+- R-128: Kernels de producto medidos aislados (puerta 3)
+  - **Estado**: sin empezar
+  - **Qué**: producto int8 en tensor cores y paso fusionado; micro-benchmark antes de construir el motor
+  - **Criterio**: >= 57,000 tok/s equivalentes en T4 ($0.33/GB)
+
+- R-129: Motor en el producto (puerta 4)
+  - **Estado**: CONDICIONADA a R-128
+  - **Qué**: plugin CUDA + host Rust, BACKBONE id y tier numérico nuevos en RDKT, decodificador CPU de referencia
+  - **Criterio**: roundtrip + CRC, batch == single, bytes GPU == CPU
+
+- R-130: Cara a cara en prosa (puerta 5)
+  - **Estado**: CONDICIONADA a R-129
+  - **Criterio**: coste por GB medido frente a ts_zip y paq8px; decir si queda un punto que ninguna herramienta
+    gratuita ocupe
+
+**Estado de la fase**: ABIERTA el 2026-12-05. R-125 HECHA; R-126 con kernel en cola; resto sin empezar.
+
+---
+
 ## Bugs conocidos
 
 #### BUG-001: Mamba BPE tokenizer roundtrip fails on binary+delta data
@@ -3800,3 +3883,4 @@ R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %:
 | 2026-12-04 | **R-118 MEDIDA en T4** (Kaggle, `data/benchmark/results/fase21-host-split-t4/run-2/`): N=128 559 -> 654 tok/s (1.17x), descompresión 574 -> 692; fase A 0.742 -> 0.440 ms de reloj por token-stream, hilo de host 2.909 -> 1.722 ms; los kernels (0.90 ms) son ya el 59 % y varían un 5-17 % entre sesiones. Techo de R-119 perfecta: 1.40x (antes 1.71x). Coste DERIVADO ~$28-32/GB: el veredicto de la Fase 20 no cambia. Curva de enwik8 en T4 con el codificador de 64 bits: 0.9219 (10 KB) a 0.9658 (2 MB), roundtrip 5/5 hasta 1 MB por el plugin |
 | 2026-12-04 | **R-118, segundo paso: buffers del CM dispersos** (commit 1b8fbe2; el dueño delegó las decisiones). Salida idéntica bit a bit; host 1.67 -> 1.02 ms por token-stream con 12 streams en el portátil; **T4 N=128: 695 tok/s (559 al empezar el día), descompresión 753** (`fase21-host-split-t4/run-3/`). El host es el 25 % y los kernels el 62 %; techo de R-119 perfecta 1.33x. Decisión tomada con la delegación: medir el techo de la GPU con una sonda (`notebooks/gpu-ceiling-probe.py`) antes de construir R-119 / R-120 / R-121 |
 | 2026-12-04 | **Sonda del techo de la GPU MEDIDA** (Kaggle T4, `data/benchmark/results/gpu-ceiling-probe/run-1/`, una ejecución; PyTorch con softmax + CDF entera + búsqueda de intervalo en el dispositivo, sin CM). Productos en fp16 con scan en fp32: 0.000 % de pérdida de bpb; fp16 completo da NaN. Paso a paso: 3,801 tok/s (fp32) y **4,999 tok/s (mixto) a N=2048 = $3.77/GB**, saturado desde N=512; 4.7x los kernels del plugin por fila. Enteros del codificador idénticos entre ejecuciones y dentro de una forma de lote fija, **distintos entre formas de lote (8.6-9.4 % de pasos iguales) y entre prefill y paso (6.2 %)**. Sin medida válida de prefill (sin memoria). **Decisión (autor, con la delegación del dueño; reversible): R-119, R-120 y R-121 no se construyen; se cierra la parte de construcción de la Fase 21; veredicto de la Fase 20 vigente con medida propia** |
+| 2026-12-05 | **Fase 22 abierta** (petición del dueño: rehacer desde cero con lo aprendido, GPU aceptada, sin costes ocultos; `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`). **R-125 MEDIDA** (Kaggle T4, `data/benchmark/results/rwkv4-ceiling-probe/run-2/`, una ejecución): RWKV-4 Pile 169M con el arnés de la sonda de Mamba da 1.0199 bpb (+10.3 %), no colapsa sin reinicio y corre a **19,772 tok/s = $0.95/GB** (Mamba $3.77); faltan 2.9x para el umbral de texto. R-126 (enteros exactos por construcción) con kernel en cola. Regla de parada: > $0.33/GB en T4 tras R-126 + R-128 |

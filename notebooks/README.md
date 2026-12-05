@@ -44,6 +44,7 @@ scripts/kaggle-status.sh --wait
 | `fase21-host-split.py` version 3 | the host-split runs at commit 1b8fbe2 (sparse CM buffers), no curve (`RUN_CURVE=1` re-enables it) | ran on 2026-12-04 (47 min); results in `fase21-host-split-t4/run-3` |
 | `gpu-ceiling-probe.py` | PyTorch on the T4, no Redukt binary: tok/s of Mamba-130M step and prefill with the probability pipeline on the device (fp32 / fp16), bits lost by fp16, determinism across batch shapes and between prefill and step | ran on 2026-12-04 (8 min, after ~5 h in the queue); results in `gpu-ceiling-probe/run-1` |
 | `rwkv4-ceiling-probe.py` | the same probe with RWKV-4 Pile 169M (vector state, 13x less state per stream than Mamba-130M): bpb with and without reset, step tok/s up to N=8192, determinism | ran on 2026-12-04 (9 min, version 2; version 1 loaded the wrong weights file); results in `rwkv4-ceiling-probe/run-2` |
+| `exact-integer-probe.py` | Fase 22 gate 1 (R-126): RWKV-4 169M with products on integer operands exact in fp32 and an integer probability pipeline; bpb lost, identity of the coder integers across batch shapes, rows and GPU / CPU, tok/s | pushed 2026-12-05, in the GPU queue |
 | `short-message-bench.py` (CPU) | the 480 short messages of R-113 with the 64-bit coder (commit ecd8bdd) | ran (22 min); results in `short-message-bench/run-2` |
 
 Results go to `data/benchmark/results/fase21-host-split-t4/run-1` and `data/benchmark/results/two-level-head/run-1`

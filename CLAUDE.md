@@ -161,7 +161,21 @@ batch shapes and between prefill and step** (R-120 is not possible with library 
 numerically valid variant exists (out of memory). The text threshold needs 57,000 tok/s on a T4, which is the
 card's state-traffic bound. **Decision under the delegation: R-119 / R-120 / R-121 are not built; the build part
 of Fase 21 stops; the Fase 20 verdict stands with a measurement of our own.** Reversible by the owner; a larger
-card is not measured. Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
+card is not measured.
+**Fase 22 (opened 2026-12-05; `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`, ROADMAP Fase 22,
+R-125 to R-130):** the owner asked to rebuild the product from scratch with what was learned (GPU-native, CPU /
+edge not required) until a viable cost / benefit point is found, **with no hidden costs: laptop and free Kaggle
+quota only, no cloud deployments, no rented hardware without explicit approval**. Design derived from the
+measurements: vector recurrent state, independent segments (all parallelism is across segments; decoding inside
+a segment is sequential by definition), coder integers exact by construction, pretrained weights before any
+training. **R-125 MEASURED 2026-12-04** (`data/benchmark/results/rwkv4-ceiling-probe/run-2/`, T4, one run, same
+harness and segments as the Mamba ceiling probe): RWKV-4 Pile 169M (Apache-2.0; 46K floats of state per stream
+against Mamba's 590K) gives **1.0199 bpb on enwik8 (+10.3 % vs Mamba-130M), +0.6 % without reset (no collapse),
+19,772 tok/s with fp16 products = $0.95 per raw GB** (Mamba $3.77), saturated from N=512; layers 62 %, head 17 %,
+softmax + CDF 21 %; coder integers still depend on batch shape and row. 2.9x from the text threshold (57,000
+tok/s on a T4). R-126 (W8 x A-bit products exact in fp32 + integer pipeline; kernel `exact-integer-probe`) is
+queued. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
+market not validated, ts_zip REPORTED near the same point). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /
 backbone-only / leave-one-out / top-K in one backbone pass, codes the real stream with the 32-bit coder, the
