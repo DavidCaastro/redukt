@@ -62,7 +62,8 @@ DET_STEPS = int(os.environ.get("DET_STEPS", 48 if SMOKE else 256))
 DET_BIG = int(os.environ.get("DET_BIG", 16 if SMOKE else 128))
 # Engines besides fp32: "pipe" = fp32 forward + integer pipeline; "W:A:c" = exact engine with W-bit weights,
 # A-bit activations and clipping at the 0.9999 quantile (c = q) or at the calibration maximum (c = m);
-# "pipe2" = fp32 forward + division-free pipeline; "W:A:c:p" = portable engine (see question 4).
+# "pipe2" = fp32 forward + division-free pipeline; "W:A:c:p" = portable engine (see question 4);
+# "W:A:c:p:H" = the same with H-bit activations into the head only (its product then fits one exact chunk).
 VARIANT_SPEC = os.environ.get("VARIANTS", "pipe,pipe2,8:10:m,8:12:m,8:10:m:p,8:12:m:p").split(",")
 CAL_SEGMENTS = 2 if SMOKE else 4         # calibration text: the segments right after the scored ones
 CDF_TOTAL = 1 << 28
@@ -230,8 +231,9 @@ class ExactEngine(Engine):
 
     pipeline = "int"
 
-    def __init__(self, w, device, act_bits, scales, w_bits=8):
+    def __init__(self, w, device, act_bits, scales, w_bits=8, head_bits=None):
         self.amax, self.scales, self.chunk_log = float((1 << (act_bits - 1)) - 1), scales, {}
+        self.head_amax = float((1 << ((head_bits or act_bits) - 1)) - 1)
         self.wmax = float((1 << (w_bits - 1)) - 1)
         super().__init__(w, device)
 
@@ -239,20 +241,23 @@ class ExactEngine(Engine):
         row_scale = self.wmax / w.abs().amax(dim=1, keepdim=True).clamp_min(1e-30)
         wq = torch.round(w * row_scale)                                  # integers in [-wmax, wmax]
         cols, chunks = w.shape[1], 1
+        amax = self.head_amax if key == "head" else self.amax
         while True:                                                      # provable bound per chunk and row
             edges = [cols * c // chunks for c in range(chunks + 1)]
             worst = max(float(wq[:, a:b].abs().sum(dim=1).max()) for a, b in zip(edges, edges[1:]))
-            if worst * self.amax < EXACT or chunks >= cols:
+            if worst * amax < EXACT or chunks >= cols:
                 break
             chunks += 1
         self.chunk_log[chunks] = self.chunk_log.get(chunks, 0) + 1
-        sa = self.amax / self.scales[key]
+        if key == "head":
+            self.head_chunks = chunks
+        sa = amax / self.scales[key]
         inv = (1.0 / (row_scale.flatten().double() * sa)).to(self.device)
-        return dict(w=wq.to(self.device), edges=edges, sa=sa, inv=inv)
+        return dict(w=wq.to(self.device), edges=edges, sa=sa, inv=inv, amax=amax)
 
     def exact(self, x, m):
         """Integer-valued result of the product, as fp64 (exact)."""
-        xq = torch.clamp(torch.round(x * m["sa"]), -self.amax, self.amax)
+        xq = torch.clamp(torch.round(x * m["sa"]), -m["amax"], m["amax"])
         e = m["edges"]
         if len(e) == 2:
             return F.linear(xq, m["w"]).double()
@@ -535,9 +540,9 @@ def exactness_check(eng, device):
     g = torch.Generator().manual_seed(7)
     worst = 0
     for m in (eng.layers[0]["fvw"], eng.layers[-1]["kw"], eng.head_w):
-        x = (torch.rand(4, m["w"].shape[1], generator=g) * 2 - 1) * eng.amax / m["sa"]
+        x = (torch.rand(4, m["w"].shape[1], generator=g) * 2 - 1) * m["amax"] / m["sa"]
         got = eng.exact(x.to(device), m).cpu().long()
-        xq = torch.clamp(torch.round(x * m["sa"]), -eng.amax, eng.amax).long()
+        xq = torch.clamp(torch.round(x * m["sa"]), -m["amax"], m["amax"]).long()
         want = xq @ m["w"].cpu().long().T
         worst = max(worst, int((got - want).abs().max()))
     return worst
@@ -582,16 +587,18 @@ def main():
             kind = "int" if spec == "pipe" else "direct"
             engines.append((f"fp32 + {kind} pipeline", PipeEngine(w, device, kind)))
             continue
-        wb, ab, clip = spec.split(":")[:3]
-        cls = PortableEngine if spec.endswith(":p") else ExactEngine
+        wb, ab, clip, *extra = spec.split(":")
+        cls = PortableEngine if extra else ExactEngine
+        head_bits = int(extra[1]) if len(extra) > 1 else None
         chosen = {k: v[clip == "m"] for k, v in scales.items()}
         name = ("portable" if cls is PortableEngine else "exact") + f" W{wb} A{ab}" + (" max" if clip == "m" else "")
-        eng = cls(w, device, int(ab), chosen, int(wb))
+        name += f" head A{head_bits}" if head_bits else ""
+        eng = cls(w, device, int(ab), chosen, int(wb), head_bits)
         engines.append((name, eng))
-        log(f"  {name}: column chunks per matrix {dict(sorted(eng.chunk_log.items()))}; "
+        log(f"  {name}: column chunks per matrix {dict(sorted(eng.chunk_log.items()))} (head {eng.head_chunks}); "
             f"max |fp32 chunked - int64| = {exactness_check(eng, device)}")
         if device.type == "cuda":
-            cpu_engines[name] = cls(w, torch.device("cpu"), int(ab), chosen, int(wb))
+            cpu_engines[name] = cls(w, torch.device("cpu"), int(ab), chosen, int(wb), head_bits)
     if device.type == "cuda":
         cpu_engines["fp32"] = Engine(w, torch.device("cpu"))
     log(f"  two-level search of the division-free pipeline finds the coded token: {decoder_check(device)}")

@@ -60,7 +60,7 @@ logit difference 8.8e-5, argmax 100 %).
 - **2.9x from the text threshold**, at a ratio 10 % worse than Mamba-130M (which lowers the value by about the
   same proportion of the bytes saved).
 
-## 4. Gate 1 — coder integers exact by construction (R-126; laptop part MEASURED, GPU part queued)
+## 4. Gate 1 — coder integers exact by construction (R-126; MEASURED on the laptop and on the T4)
 
 `notebooks/exact-integer-probe.py`. Design: weights W8 per output row; activations A-bit with a fixed scale per
 product input, calibrated on other text (4 segments after the scored ones); products in fp32 on those integer
@@ -135,12 +135,35 @@ two-level search (block sums, then one block).
   measured by `kernel-ceiling-probe` (one fused kernel per direction, cumulative order striped by token mod 256
   so that the row is read twice, coalesced).
 
-**Not measured yet (kernel `exact-integer-probe`, in the Kaggle GPU queue; version 3 with the portable engine
-follows it):** identity between the GPU
-and the CPU (it depends on the library's `exp`, `sigmoid` and layer-norm reductions, which are not integer yet),
-and the tok/s of the exact engine. Expected cost of exactness (PROJECTED): the products run in fp32, so the
-starting point is the 10,424 tok/s of gate 0 and not the 19,772 of fp16; an int8 tensor-core product (R-128)
-is what would make the exact engine the fast one.
+**Head with fewer bits** (`local/run-6-head-a10-a11.txt`): with 12-bit activations the head product needs 4-6
+column chunks, and each chunk is a 50,277-wide output. With 10 bits into the head only (12 elsewhere) its product
+fits one chunk and the portable engine loses **+0.16 %** in total (11 bits: +0.10 %, two chunks).
+
+### T4 run (`data/benchmark/results/exact-integer-probe/run-1/`, version 2 of the kernel, 24 segments = 359 KB)
+
+| Engine | bpb | vs fp32 | Identical across batch shapes and rows | GPU == CPU (96 steps) | Best tok/s (PyTorch operations) |
+|---|---|---|---|---|---|
+| fp32 | 1.01988 | — | 4-8 % | 5 % | 9,677 |
+| fp32 + integer pipeline | 1.01988 | 0.000 % | 30-35 % | — | 7,694 |
+| exact W8 A8, maximum clip | 1.11794 | +9.62 % | 100 % | 100 % | 6,976 |
+| exact W8 A10, maximum clip | 1.02664 | +0.66 % | 100 % | **17.7 %** | 6,982 |
+| **exact W8 A12, maximum clip** | 1.01929 | **-0.06 %** | **100 %** | **3.1 %** | 5,177 |
+| exact W8 A10, quantile clip | 1.04563 | +2.53 % | 100 % | 3.1 % | 6,970 |
+
+- **Ratio and identity across batch shapes: confirmed on 12x more text.** W8 A12 costs nothing measurable
+  (-0.06 %), and the exact engines give the same integers with N = 1, 8 and 128, at any row, whatever the other
+  rows hold. The chunked product equals the int64 product on the card too (difference 0).
+- **GPU == CPU fails for the exact engine, as its design note predicted**: 3-18 % of the steps identical (the
+  100 % of A8 is the coarse grid hiding the differences over 96 steps). The products are exact; what differs is
+  the library `exp`, `sigmoid` and the layer-norm reductions. The portable engine above is the answer; its GPU
+  == CPU check is version 3 of the kernel.
+- **Speed of the exact engine as PyTorch operations: 5,177-6,982 tok/s = $2.70-3.64 per raw GB**, below the fp32
+  engine of the same run (9,677) and far below gate 0's fp16 (19,772): fp32 products, fp64 chunk sums and an
+  int64 pipeline of 50,277 entries per row driven op by op. Exactness is not free in this form; whether it is
+  cheap in a native form is what gate 3 measures.
+
+**Criterion (<= +2 % bpb; identical integers across shapes, rows and devices):** ratio and shapes MET; devices
+NOT met by the exact engine, pending for the portable engine (kernel version 3, in the queue).
 
 ## 4c. Gate 3 — what the parts of a native step cost on the T4 (R-128; kernel queued)
 
@@ -163,7 +186,7 @@ and step, which with 130.6 M multiply-adds means 14.9 TFLOPS sustained with ever
 | Task | Gate | Passes if | State |
 |---|---|---|---|
 | R-125 | 0: vector-state backbone on the T4 | faster than Mamba by a multiple at <= +15 % bpb | DONE: 4x, +10.3 % |
-| R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | laptop part met (W8 A12 +0.10 %, W8 A10 +0.80 %; identical across shapes); GPU == CPU and tok/s queued |
+| R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | T4: W8 A12 -0.06 % on 359 KB, identical across shapes and rows; GPU == CPU fails with library exp / sigmoid / layer norm (3-18 %) -> portable engine (+0.08 % on the laptop), its device check queued (version 3); 5.2-7.0K tok/s as PyTorch operations |
 | R-127 | 2: integer pipeline without division, two-level search | pipeline <= 0.00175 ms per row and step at <= +0.1 % bpb (amended, section 4b) | ratio met (-0.004 %); time in the kernel queue |
 | R-128 | 3: product kernels (cuBLAS on integer operands, fused layer kernels) measured in isolation | >= 57,000 tok/s-equivalent on a T4 | kernel `kernel-ceiling-probe` in the queue |
 | R-129 | 4: engine in the product (CUDA plugin + Rust host, new BACKBONE id and numeric tier, CPU reference decoder) | roundtrip + CRC, batch == single, GPU == CPU bytes | not started, conditional on R-128 |

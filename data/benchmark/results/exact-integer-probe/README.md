@@ -13,5 +13,10 @@ section 4.
 | `local/run-3-max-clip-a8-a10.txt` | `VARIANTS=8:8:m,8:10:m SKIP_DETERMINISM=1` | W8 A8 +8.8 %, W8 A10 +0.80 % |
 | `local/run-4-portable-engine.txt` | `VARIANTS=pipe2,8:12:m:p,8:10:m:p SKIP_DETERMINISM=1` (script with the portable engine) | division-free pipeline -0.004 %; portable engine (no library exp / sigmoid / layer-norm reductions) W8 A12 +0.08 %, W8 A10 +0.95 %; two-level decoder search finds the token |
 | `local/run-5-dickens-enwik8-calibration.txt` | `LOCAL_ENWIK8=dickens LOCAL_CAL=enwik8 VARIANTS=8:12:m:p SKIP_DETERMINISM=1` | scales calibrated on enwik8, scored on 31 KB of `dickens`: fp32 0.83985 bpb, portable W8 A12 +0.42 % |
+| `local/run-6-head-a10-a11.txt` | `VARIANTS=8:12:m:p:10,8:12:m:p:11 SKIP_DETERMINISM=1` | 10-bit activations into the head only (one exact chunk): +0.16 % in total; 11 bits (two chunks): +0.10 % |
 
-The GPU run (24 segments, GPU == CPU identity, tok/s) goes to `run-1/` when the Kaggle kernel completes.
+`run-1/` is the Kaggle T4 run of version 2 of the kernel (2026-12-05, 17 min, 24 segments of enwik8 = 359 KB):
+`probe-report.txt`, `accuracy.csv`, `determinism.csv`, `throughput.csv`. fp32 1.01988 bpb; exact W8 A12 with
+maximum clipping -0.06 %, W8 A10 +0.66 %, W8 A8 +9.6 %; exact engines 100 % identical across batch shapes and
+rows; **GPU against CPU only 3-18 % identical** (library `exp`, `sigmoid`, layer norm); 5,177-6,982 tok/s as
+PyTorch operations ($2.70-3.64 per raw GB). Version 3 (portable engine, device check) goes to `run-2/`.

@@ -185,9 +185,15 @@ the power of two written through the exponent bits, layer-norm statistics from i
 W8 A10 +0.95 %; with scales calibrated on enwik8 and scored on `dickens`, +0.42 %. **R-127, ratio part MEASURED**: a division-free pipeline (frequency = table value + 1, total =
 their sum, two-level decoder search) costs **-0.004 %**; its criterion was amended (the head is 29.6 % of a
 step's multiply-adds, so "head + pipeline <= 15 %" was unreachable; now: pipeline <= 0.00175 ms per row and step).
-GPU == CPU identity, the tok/s of the exact engine (kernel `exact-integer-probe`) and **R-128**
-(`notebooks/kernel-ceiling-probe.py`: `cublasGemmEx` products on integer operands, six fused layer kernels and
-the pipeline kernels, timed in isolation on random data) are queued on Kaggle, not measured yet. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
+**R-126 on the T4, MEASURED 2026-12-05** (`exact-integer-probe/run-1/`, 359 KB of enwik8, one run): fp32
+1.01988 bpb; exact W8 A12 **-0.06 %** (A10 +0.66 %, A8 +9.6 %); exact engines 100 % identical across N = 1 / 8 /
+128, rows and neighbours (fp32 4-8 %); **GPU against CPU only 3-18 % identical for the exact engine** — the
+products are exact, the library `exp`, `sigmoid` and layer norm are not, so the portable engine is mandatory (its
+device check is version 3 of the kernel, queued); as PyTorch operations the exact engine runs at 5,177-6,982
+tok/s ($2.70-3.64 per raw GB; fp32 9,677 in the same run). 10-bit activations into the head only (one exact
+chunk) cost +0.16 % in total (laptop). **R-128** (`notebooks/kernel-ceiling-probe.py`: `cublasGemmEx` products on
+integer operands, six fused layer kernels and the pipeline kernels, timed in isolation on random data; the CUDA
+source compiles with NVRTC and emits no FMA) is queued on Kaggle, not measured yet. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
 market not validated, ts_zip REPORTED near the same point). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /

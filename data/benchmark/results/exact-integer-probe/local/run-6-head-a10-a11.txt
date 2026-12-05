@@ -1,0 +1,24 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.14.0+cpu, device cpu
+  RWKV-4-Pile-169M-20220807-8023.pth: 12 layers, d = 768, vocab = 50277
+  enwik8: 600,000 bytes -> 162,972 tokens (3.687 bytes per token)
+
+========================================================================
+  2. Calibration and exactness   [t+0.2 min]
+========================================================================
+  85 product inputs calibrated on 16,384 tokens; 0.9999 quantiles from 0.588 to 38.7; maximum / quantile up to 10.4
+  portable W8 A12 max head A10: column chunks per matrix {1: 1, 4: 44, 5: 27, 6: 1, 13: 7, 14: 5} (head 1); max |fp32 chunked - int64| = 0
+  portable W8 A12 max head A11: column chunks per matrix {2: 1, 4: 44, 5: 27, 6: 1, 13: 7, 14: 5} (head 2); max |fp32 chunked - int64| = 0
+  two-level search of the division-free pipeline finds the coded token: True
+
+========================================================================
+  3. Ratio (backbone only, step mode, reset every segment)   [t+3.5 min]
+========================================================================
+  fp32                   integer CDF 1.03313 bpb (+0.000 % vs fp32)  [112 s]
+  portable W8 A12 max head A10 integer CDF 1.03475 bpb (+0.156 % vs fp32)  [316 s]
+  portable W8 A12 max head A11 integer CDF 1.03417 bpb (+0.101 % vs fp32)  [323 s]
+
+DONE in 16.0 min

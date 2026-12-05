@@ -1,0 +1,7 @@
+variant,bytes,cdf_bpb,vs_fp32_pct,seconds
+fp32,359001,1.01988,+0.000,45.5
+fp32 + int pipeline,359001,1.01988,+0.000,48.7
+exact W8 A8 clip max,359001,1.11794,+9.615,78.4
+exact W8 A10 clip max,359001,1.02664,+0.663,84.9
+exact W8 A12 clip max,359001,1.01929,-0.058,153.9
+exact W8 A10,359001,1.04563,+2.525,84.0

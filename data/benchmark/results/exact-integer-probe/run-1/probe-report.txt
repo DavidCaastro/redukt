@@ -1,0 +1,89 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.11.0+cu130, device cuda, Tesla T4
+  RWKV-4-Pile-169M-20220807-8023.pth: 12 layers, d = 768, vocab = 50277
+  enwik8: 600,000 bytes -> 162,972 tokens (3.687 bytes per token)
+
+========================================================================
+  2. Calibration and exactness   [t+0.6 min]
+========================================================================
+  85 product inputs calibrated on 16,384 tokens; 0.9999 quantiles from 0.591 to 38.6; maximum / quantile up to 12.5
+  exact W8 A8 clip max: column chunks per matrix {1: 85}; max |fp32 chunked - int64| = 0
+  exact W8 A10 clip max: column chunks per matrix {1: 73, 3: 6, 4: 6}; max |fp32 chunked - int64| = 0
+  exact W8 A12 clip max: column chunks per matrix {4: 45, 5: 27, 6: 1, 13: 7, 14: 5}; max |fp32 chunked - int64| = 0
+  exact W8 A10: column chunks per matrix {1: 73, 3: 6, 4: 6}; max |fp32 chunked - int64| = 0
+
+========================================================================
+  3. Ratio (backbone only, step mode, reset every segment)   [t+4.5 min]
+========================================================================
+  fp32                   integer CDF 1.01988 bpb (+0.000 % vs fp32)  [45 s]
+  fp32 + int pipeline    integer CDF 1.01988 bpb (+0.000 % vs fp32)  [49 s]
+  exact W8 A8 clip max   integer CDF 1.11794 bpb (+9.615 % vs fp32)  [78 s]
+  exact W8 A10 clip max  integer CDF 1.02664 bpb (+0.663 % vs fp32)  [85 s]
+  exact W8 A12 clip max  integer CDF 1.01929 bpb (-0.058 % vs fp32)  [154 s]
+  exact W8 A10           integer CDF 1.04563 bpb (+2.525 % vs fp32)  [84 s]
+
+========================================================================
+  4. Determinism of the coder integers   [t+12.8 min]
+========================================================================
+  fp32                   run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  fp32                   N=1 vs N=8, position 5                       identical   4.688 %  first difference at 0
+  fp32                   N=1 vs N=128, position 76                    identical   8.203 %  first difference at 0
+  fp32                   N=1 vs N=128, position 3, other rows changed identical   4.297 %  first difference at 0
+  fp32                   this device vs CPU, 96 steps                 identical   5.208 %  first difference at 0
+  fp32 + int pipeline    run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  fp32 + int pipeline    N=1 vs N=8, position 5                       identical  34.766 %  first difference at 0
+  fp32 + int pipeline    N=1 vs N=128, position 76                    identical  29.688 %  first difference at 0
+  fp32 + int pipeline    N=1 vs N=128, position 3, other rows changed identical  29.688 %  first difference at 0
+  exact W8 A8 clip max   run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A8 clip max   N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A8 clip max   N=1 vs N=128, position 76                    identical 100.000 %  first difference at -1
+  exact W8 A8 clip max   N=1 vs N=128, position 3, other rows changed identical 100.000 %  first difference at -1
+  exact W8 A8 clip max   this device vs CPU, 96 steps                 identical 100.000 %  first difference at -1
+  exact W8 A10 clip max  run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A10 clip max  N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A10 clip max  N=1 vs N=128, position 76                    identical 100.000 %  first difference at -1
+  exact W8 A10 clip max  N=1 vs N=128, position 3, other rows changed identical 100.000 %  first difference at -1
+  exact W8 A10 clip max  this device vs CPU, 96 steps                 identical  17.708 %  first difference at 17
+  exact W8 A12 clip max  run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A12 clip max  N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A12 clip max  N=1 vs N=128, position 76                    identical 100.000 %  first difference at -1
+  exact W8 A12 clip max  N=1 vs N=128, position 3, other rows changed identical 100.000 %  first difference at -1
+  exact W8 A12 clip max  this device vs CPU, 96 steps                 identical   3.125 %  first difference at 2
+  exact W8 A10           run to run (N=1 twice)                       identical 100.000 %  first difference at -1
+  exact W8 A10           N=1 vs N=8, position 5                       identical 100.000 %  first difference at -1
+  exact W8 A10           N=1 vs N=128, position 76                    identical 100.000 %  first difference at -1
+  exact W8 A10           N=1 vs N=128, position 3, other rows changed identical 100.000 %  first difference at -1
+  exact W8 A10           this device vs CPU, 96 steps                 identical   3.125 %  first difference at 3
+
+========================================================================
+  5. Throughput (step mode)   [t+15.9 min]
+========================================================================
+  fp32                   N=128   layers    18.06 ms  head + pipeline     5.06 ms ->     5538 tok/s    20.4 KB/s  $3.401/GB
+  fp32                   N=512   layers    39.40 ms  head + pipeline    16.90 ms ->     9094 tok/s    33.5 KB/s  $2.071/GB
+  fp32                   N=2048  layers   145.45 ms  head + pipeline    66.18 ms ->     9677 tok/s    35.7 KB/s  $1.946/GB
+  fp32                   N=4096  layers   305.34 ms  head + pipeline   136.56 ms ->     9269 tok/s    34.2 KB/s  $2.032/GB
+  fp32 + int pipeline    N=128   layers    12.90 ms  head + pipeline     7.60 ms ->     6243 tok/s    23.0 KB/s  $3.017/GB
+  fp32 + int pipeline    N=512   layers    37.37 ms  head + pipeline    31.56 ms ->     7427 tok/s    27.4 KB/s  $2.536/GB
+  fp32 + int pipeline    N=2048  layers   143.44 ms  head + pipeline   122.74 ms ->     7694 tok/s    28.4 KB/s  $2.448/GB
+  fp32 + int pipeline    N=4096  layers   301.79 ms  head + pipeline   243.58 ms ->     7511 tok/s    27.7 KB/s  $2.508/GB
+  exact W8 A8 clip max   N=128   layers    17.47 ms  head + pipeline     7.28 ms ->     5171 tok/s    19.1 KB/s  $3.642/GB
+  exact W8 A8 clip max   N=512   layers    45.33 ms  head + pipeline    29.92 ms ->     6804 tok/s    25.1 KB/s  $2.768/GB
+  exact W8 A8 clip max   N=2048  layers   179.67 ms  head + pipeline   116.13 ms ->     6924 tok/s    25.5 KB/s  $2.720/GB
+  exact W8 A8 clip max   N=4096  layers   356.69 ms  head + pipeline   230.47 ms ->     6976 tok/s    25.7 KB/s  $2.700/GB
+  exact W8 A10 clip max  N=128   layers    19.10 ms  head + pipeline     7.19 ms ->     4868 tok/s    18.0 KB/s  $3.869/GB
+  exact W8 A10 clip max  N=512   layers    46.30 ms  head + pipeline    29.43 ms ->     6761 tok/s    24.9 KB/s  $2.786/GB
+  exact W8 A10 clip max  N=2048  layers   184.28 ms  head + pipeline   115.22 ms ->     6838 tok/s    25.2 KB/s  $2.754/GB
+  exact W8 A10 clip max  N=4096  layers   358.02 ms  head + pipeline   228.66 ms ->     6982 tok/s    25.7 KB/s  $2.698/GB
+  exact W8 A12 clip max  N=128   layers    41.85 ms  head + pipeline     9.31 ms ->     2502 tok/s     9.2 KB/s  $7.527/GB
+  exact W8 A12 clip max  N=512   layers    70.58 ms  head + pipeline    36.95 ms ->     4762 tok/s    17.6 KB/s  $3.955/GB
+  exact W8 A12 clip max  N=2048  layers   255.44 ms  head + pipeline   146.39 ms ->     5097 tok/s    18.8 KB/s  $3.695/GB
+  exact W8 A12 clip max  N=4096  layers   500.02 ms  head + pipeline   291.11 ms ->     5177 tok/s    19.1 KB/s  $3.638/GB
+  exact W8 A10           N=128   layers    20.84 ms  head + pipeline     7.19 ms ->     4567 tok/s    16.8 KB/s  $4.124/GB
+  exact W8 A10           N=512   layers    45.85 ms  head + pipeline    29.26 ms ->     6816 tok/s    25.1 KB/s  $2.763/GB
+  exact W8 A10           N=2048  layers   183.68 ms  head + pipeline   114.97 ms ->     6857 tok/s    25.3 KB/s  $2.746/GB
+  exact W8 A10           N=4096  layers   359.55 ms  head + pipeline   228.15 ms ->     6970 tok/s    25.7 KB/s  $2.702/GB
+
+DONE in 17.1 min
