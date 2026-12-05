@@ -1,0 +1,70 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.11.0+cu130, device cuda, Tesla T4
+  weights: BlinkDL/rwkv-4-pile-169m / RWKV-4-Pile-169M-20220807-8023.pth  (repo files: ['RWKV-4-Pile-169M-20220807-8023.pth', 'RWKV-4a-Pile-170M-20221209-7955.pth', 'RWKV-4b-Pile-171M-20230202-7922.pth'])
+  12 layers, d = 768, vocab = 50277, 169.3 M parameters
+  enwik8: 600,000 bytes -> 162,972 tokens (3.687 bytes per token)
+
+========================================================================
+  2. Implementation against the HF reference (fp32)   [t+0.6 min]
+========================================================================
+  41 tokens: step vs HF max abs diff 8.774e-05; argmax agreement 1.000
+
+========================================================================
+  3. Ratio (backbone only, step mode)   [t+0.8 min]
+========================================================================
+  fp32                     reset every 4096 tokens          cross-entropy 1.01995 bpb, integer CDF 1.01988 (+0.000 % vs fp32 reset, +10.31 % vs Mamba-130M 0.92456)  [46 s]
+  fp16 gemm + fp32 state   reset every 4096 tokens          cross-entropy 1.01995 bpb, integer CDF 1.01988 (-0.000 % vs fp32 reset, +10.31 % vs Mamba-130M 0.92456)  [53 s]
+  fp16 gemm, fp32 ffn value reset every 4096 tokens          cross-entropy 1.01995 bpb, integer CDF 1.01988 (+0.000 % vs fp32 reset, +10.31 % vs Mamba-130M 0.92456)  [52 s]
+  fp32                     no reset, 16384-token streams    cross-entropy 1.02634 bpb, integer CDF 1.02626 (+0.625 % vs fp32 reset, +11.00 % vs Mamba-130M 0.92456)  [184 s]
+
+========================================================================
+  4. Determinism of the integers the coder would see   [t+6.4 min]
+========================================================================
+  fp32                     fixed N=128: other rows changed      identical 100.000 %  first difference at -1
+  fp32                     fixed N=128: position 77 vs 3        identical  33.594 %  first difference at 1
+  fp32                     run to run (N=1 twice)               identical 100.000 %  first difference at -1
+  fp32                     N=1 vs N=8, position 5               identical   4.688 %  first difference at 0
+  fp32                     N=1 vs N=128, position 77            identical   4.688 %  first difference at 0
+  fp32                     N=1 vs accuracy run (N=24)           identical  10.938 %  first difference at 0
+  fp16 gemm + fp32 state   fixed N=128: other rows changed      identical 100.000 %  first difference at -1
+  fp16 gemm + fp32 state   fixed N=128: position 77 vs 3        identical  33.594 %  first difference at 3
+  fp16 gemm + fp32 state   run to run (N=1 twice)               identical 100.000 %  first difference at -1
+  fp16 gemm + fp32 state   N=1 vs N=8, position 5               identical   0.391 %  first difference at 0
+  fp16 gemm + fp32 state   N=1 vs N=128, position 77            identical   0.391 %  first difference at 0
+  fp16 gemm + fp32 state   N=1 vs accuracy run (N=24)           identical   0.391 %  first difference at 0
+  fp16 gemm, fp32 ffn value fixed N=128: other rows changed      identical 100.000 %  first difference at -1
+  fp16 gemm, fp32 ffn value fixed N=128: position 77 vs 3        identical  35.547 %  first difference at 1
+  fp16 gemm, fp32 ffn value run to run (N=1 twice)               identical 100.000 %  first difference at -1
+  fp16 gemm, fp32 ffn value N=1 vs N=8, position 5               identical   0.391 %  first difference at 0
+  fp16 gemm, fp32 ffn value N=1 vs N=128, position 77            identical   0.391 %  first difference at 0
+  fp16 gemm, fp32 ffn value N=1 vs accuracy run (N=24)           identical   0.781 %  first difference at 0
+
+========================================================================
+  5. Throughput (step mode)   [t+7.3 min]
+========================================================================
+  step    fp32                     N=1     layers     8.55 ms  head    0.65  pipeline    0.26  ->       106 tok/s       0.4 KB/s  $178.121/GB
+  step    fp32                     N=16    layers     9.07 ms  head    0.86  pipeline    0.28  ->      1565 tok/s       5.8 KB/s  $12.032/GB
+  step    fp32                     N=128   layers    12.31 ms  head    2.10  pipeline    1.61  ->      7988 tok/s      29.5 KB/s  $2.358/GB
+  step    fp32                     N=512   layers    36.32 ms  head    9.58  pipeline    6.18  ->      9830 tok/s      36.2 KB/s  $1.916/GB
+  step    fp32                     N=2048  layers   137.83 ms  head   38.58  pipeline   23.99  ->     10220 tok/s      37.7 KB/s  $1.843/GB
+  step    fp32                     N=4096  layers   279.10 ms  head   82.56  pipeline   45.89  ->     10050 tok/s      37.1 KB/s  $1.874/GB
+  step    fp32                     N=8192  layers   534.58 ms  head  162.85  pipeline   88.44  ->     10424 tok/s      38.4 KB/s  $1.807/GB
+  step    fp16 gemm + fp32 state   N=1     layers    11.04 ms  head    0.38  pipeline    0.26  ->        86 tok/s       0.3 KB/s  $219.946/GB
+  step    fp16 gemm + fp32 state   N=16    layers    12.23 ms  head    0.54  pipeline    0.28  ->      1226 tok/s       4.5 KB/s  $15.362/GB
+  step    fp16 gemm + fp32 state   N=128   layers    12.28 ms  head    0.96  pipeline    1.49  ->      8691 tok/s      32.0 KB/s  $2.167/GB
+  step    fp16 gemm + fp32 state   N=512   layers    16.33 ms  head    4.23  pipeline    5.77  ->     19451 tok/s      71.7 KB/s  $0.968/GB
+  step    fp16 gemm + fp32 state   N=2048  layers    66.77 ms  head   17.50  pipeline   22.28  ->     19221 tok/s      70.9 KB/s  $0.980/GB
+  step    fp16 gemm + fp32 state   N=4096  layers   129.34 ms  head   35.67  pipeline   43.94  ->     19603 tok/s      72.3 KB/s  $0.961/GB
+  step    fp16 gemm + fp32 state   N=8192  layers   257.16 ms  head   69.86  pipeline   87.30  ->     19772 tok/s      72.9 KB/s  $0.953/GB
+  step    fp16 gemm, fp32 ffn value N=1     layers    10.33 ms  head    0.37  pipeline    0.24  ->        91 tok/s       0.3 KB/s  $206.126/GB
+  step    fp16 gemm, fp32 ffn value N=16    layers    11.05 ms  head    0.54  pipeline    0.27  ->      1349 tok/s       5.0 KB/s  $13.963/GB
+  step    fp16 gemm, fp32 ffn value N=128   layers    10.99 ms  head    0.99  pipeline    1.50  ->      9498 tok/s      35.0 KB/s  $1.983/GB
+  step    fp16 gemm, fp32 ffn value N=512   layers    21.31 ms  head    4.56  pipeline    5.89  ->     16120 tok/s      59.4 KB/s  $1.168/GB
+  step    fp16 gemm, fp32 ffn value N=2048  layers    85.03 ms  head   18.51  pipeline   22.46  ->     16254 tok/s      59.9 KB/s  $1.159/GB
+  step    fp16 gemm, fp32 ffn value N=4096  layers   172.26 ms  head   38.20  pipeline   43.99  ->     16097 tok/s      59.4 KB/s  $1.170/GB
+  step    fp16 gemm, fp32 ffn value N=8192  layers   346.74 ms  head   75.22  pipeline   87.28  ->     16087 tok/s      59.3 KB/s  $1.171/GB
+
+DONE in 8.7 min

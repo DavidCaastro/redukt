@@ -1,0 +1,5 @@
+variant,mode,streams,bytes,ce_bpb,cdf_bpb,vs_fp32_reset_pct,vs_mamba_pct,seconds
+fp32,reset every 4096 tokens,24,359001,1.01995,1.01988,+0.000,+10.31,45.5
+fp16 gemm + fp32 state,reset every 4096 tokens,24,359001,1.01995,1.01988,-0.000,+10.31,52.7
+"fp16 gemm, fp32 ffn value",reset every 4096 tokens,24,359001,1.01995,1.01988,+0.000,+10.31,51.8
+fp32,"no reset, 16384-token streams",6,359077,1.02634,1.02626,+0.625,+11.00,184.3

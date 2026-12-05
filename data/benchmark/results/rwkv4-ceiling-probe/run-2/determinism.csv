@@ -1,0 +1,19 @@
+variant,check,identical_fraction,first_difference_at
+fp32,fixed N=128: other rows changed,1.00000,-1
+fp32,fixed N=128: position 77 vs 3,0.33594,1
+fp32,run to run (N=1 twice),1.00000,-1
+fp32,"N=1 vs N=8, position 5",0.04688,0
+fp32,"N=1 vs N=128, position 77",0.04688,0
+fp32,N=1 vs accuracy run (N=24),0.10938,0
+fp16 gemm + fp32 state,fixed N=128: other rows changed,1.00000,-1
+fp16 gemm + fp32 state,fixed N=128: position 77 vs 3,0.33594,3
+fp16 gemm + fp32 state,run to run (N=1 twice),1.00000,-1
+fp16 gemm + fp32 state,"N=1 vs N=8, position 5",0.00391,0
+fp16 gemm + fp32 state,"N=1 vs N=128, position 77",0.00391,0
+fp16 gemm + fp32 state,N=1 vs accuracy run (N=24),0.00391,0
+"fp16 gemm, fp32 ffn value",fixed N=128: other rows changed,1.00000,-1
+"fp16 gemm, fp32 ffn value",fixed N=128: position 77 vs 3,0.35547,1
+"fp16 gemm, fp32 ffn value",run to run (N=1 twice),1.00000,-1
+"fp16 gemm, fp32 ffn value","N=1 vs N=8, position 5",0.00391,0
+"fp16 gemm, fp32 ffn value","N=1 vs N=128, position 77",0.00391,0
+"fp16 gemm, fp32 ffn value",N=1 vs accuracy run (N=24),0.00781,0

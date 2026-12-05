@@ -43,6 +43,7 @@ scripts/kaggle-status.sh --wait
 | `fase21-host-split.py` version 2 | the run-1 configurations at commit ecd8bdd (after R-118) and the enwik8 scale curve through the plugin with the 64-bit coder | ran on 2026-12-04 (216.5 min, most of it the curve); results in `fase21-host-split-t4/run-2` |
 | `fase21-host-split.py` version 3 | the host-split runs at commit 1b8fbe2 (sparse CM buffers), no curve (`RUN_CURVE=1` re-enables it) | ran on 2026-12-04 (47 min); results in `fase21-host-split-t4/run-3` |
 | `gpu-ceiling-probe.py` | PyTorch on the T4, no Redukt binary: tok/s of Mamba-130M step and prefill with the probability pipeline on the device (fp32 / fp16), bits lost by fp16, determinism across batch shapes and between prefill and step | ran on 2026-12-04 (8 min, after ~5 h in the queue); results in `gpu-ceiling-probe/run-1` |
+| `rwkv4-ceiling-probe.py` | the same probe with RWKV-4 Pile 169M (vector state, 13x less state per stream than Mamba-130M): bpb with and without reset, step tok/s up to N=8192, determinism | ran on 2026-12-04 (9 min, version 2; version 1 loaded the wrong weights file); results in `rwkv4-ceiling-probe/run-2` |
 | `short-message-bench.py` (CPU) | the 480 short messages of R-113 with the 64-bit coder (commit ecd8bdd) | ran (22 min); results in `short-message-bench/run-2` |
 
 Results go to `data/benchmark/results/fase21-host-split-t4/run-1` and `data/benchmark/results/two-level-head/run-1`
