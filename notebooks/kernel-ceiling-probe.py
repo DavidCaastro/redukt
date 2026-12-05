@@ -22,6 +22,15 @@ probe has no model: it times, on random data with the real shapes, the three par
 Result: tok/s-equivalent of each combination = rows / (products + 12 x layer kernels + pipeline), and cost per GB.
 It is a sum of parts measured in isolation (DERIVED), not an engine.
 
+Version 3 (after the first run, `kernel-ceiling-probe/run-1`):
+  * the fp16 -> fp16 reference of run 1 is void: its scalars were passed as fp32 where cuBLAS reads fp16, so alpha
+    was 0 and nothing was multiplied (157-671 "TFLOPS"). Fixed.
+  * int8 -> int32 refused the head (status 15) with 50,277 outputs; here int8 operands get the outputs padded to a
+    multiple of 4.
+  * section 5 runs a synthetic step (all the products of a step, the six kernels of the 12 layers, the head and
+    the pipeline in blocks of 2,048 rows, on dummy buffers) back to back for 20 s: run 1 timed 5 repetitions of
+    a fraction of a millisecond, which says nothing about what a 70 W card sustains.
+
 `SMOKE=1` runs the PyTorch references on the CPU with small shapes (no cuBLAS, no CUDA kernels).
 
 Launch (repo root, after scripts/kaggle-setup.sh):
@@ -147,8 +156,11 @@ class Cublas:
         n, k = x.shape
         m = w.shape[0]
         a, b = cols or (0, k)
-        scalar = ctypes.c_int if compute == COMPUTE_32I else ctypes.c_float
-        one, zero = scalar(1), scalar(0)
+        if compute == COMPUTE_16F:                                       # scalars in the compute type
+            one, zero = ctypes.c_uint16(0x3C00), ctypes.c_uint16(0)
+        else:
+            scalar = ctypes.c_int if compute == COMPUTE_32I else ctypes.c_float
+            one, zero = scalar(1), scalar(0)
         status = self.lib.cublasGemmEx(
             self.handle, 1, 0, m, n, b - a, ctypes.byref(one),
             w.data_ptr() + a * w.element_size(), CUDA_TYPE[w.dtype], k,
@@ -168,8 +180,14 @@ CANDIDATES = [
 ]
 
 
+def padded(m, dtype):
+    """cuBLAS takes int8 operands only with the output count a multiple of 4 (run 1: status 15 at 50,277)."""
+    return m + (-m % 4) if dtype is torch.int8 else m
+
+
 def operands(n, k, m, dtype, amax, device, same_sign=False):
     g = torch.Generator().manual_seed(n + k + m)
+    m = padded(m, dtype)
     if same_sign:
         x, w = torch.full((n, k), amax), torch.full((m, k), 127)
     else:
@@ -215,7 +233,7 @@ def products(blas, device):
             for shape, k, m, count in SHAPES:
                 def one(k=k, m=m, shape=shape, count=count, dt=dt, out_dt=out_dt, compute=compute, amax=amax):
                     x, w = operands(n, k, m, dt, amax, device)
-                    out = torch.empty(n, m, device=device, dtype=out_dt)
+                    out = torch.empty(n, padded(m, dt), device=device, dtype=out_dt)
                     if blas is None:                                     # PyTorch's own product instead
                         if device.type == "cuda" and (dt is not out_dt or not dt.is_floating_point):
                             raise RuntimeError("needs cublasGemmEx")
@@ -722,7 +740,7 @@ def pipeline(mod, device, parts):
 # ---------------------------------------------------------------- summary
 
 def summary(step_ms, parts):
-    section("5. Sum of the parts (DERIVED from the isolated measurements)")
+    section("6. Sum of the parts timed in bursts (DERIVED from the isolated measurements)")
     log(f"  threshold for text at ${USD_PER_HOUR}/h: {THRESHOLD_TOK_S:,d} tok/s = "
         f"{1e3 / THRESHOLD_TOK_S:.5f} ms per row and step")
     for (n, name), prod in sorted(step_ms.items()):
@@ -745,6 +763,95 @@ def summary(step_ms, parts):
                 + ("" if kern is None else f" + kernels {LAYERS * kern:7.2f} + pipeline {pipe:6.2f}")
                 + f" -> {tok_s:8.0f} tok/s  ${usd:.3f}/GB{note}")
     flush()
+
+
+def gpu_state():
+    for fields in ("temperature.gpu,power.draw,utilization.gpu,clocks.gr,clocks_throttle_reasons.active",
+                   "temperature.gpu,power.draw,utilization.gpu"):
+        r = subprocess.run(f"nvidia-smi --query-gpu={fields} --format=csv,noheader", shell=True,
+                           capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip().splitlines()[0]
+    return "nvidia-smi query failed"
+
+
+def spin(fn, device, seconds):
+    """Run `fn` back to back for `seconds`; per-call times (first three, last third) in ms."""
+    times, t_end = [], time.time() + seconds
+    while time.time() < t_end or len(times) < 6:
+        sync(device)
+        t0 = time.time()
+        fn()
+        sync(device)
+        times.append((time.time() - t0) * 1e3)
+    tail = times[len(times) * 2 // 3:]
+    return sum(times[:3]) / 3, sum(tail) / len(tail), len(times)
+
+
+def sustained(blas, mod, device):
+    section("5. Synthetic step run back to back (sustained load)")
+    import cupy as cp
+    import numpy as np
+    n, block = SIZES[-1], 2048
+    log(f"  N = {n}; head and pipeline in blocks of {block} rows; GPU before: {gpu_state()}")
+    lut = lut_table(device)
+    acc, mult, target = head_data(block, device)
+    out3 = torch.zeros(block, 3, device=device, dtype=torch.int64)
+    enc = mod.get_function("encode")
+    enc_args = (cp.asarray(acc), cp.asarray(mult), cp.asarray(lut), cp.asarray(target), cp.asarray(out3),
+                np.int32(V), np.int32(LUT_SIZE))
+    pipeline_blocks = lambda: [enc((block,), (256,), enc_args) for _ in range(n // block)]
+    layer = layer_kernels(mod, layer_data(n, device), n)
+    kernels = lambda: [layer() for _ in range(LAYERS)]
+    # (name, operand dtype, output dtype, compute type, largest |activation|, rows per stream)
+    candidates = [("fp16 -> fp32, one chunk", torch.float16, torch.float32, COMPUTE_32F, 2047, 1),
+                  ("int8 -> int32, two digits", torch.int8, torch.int32, COMPUTE_32I, 127, 2)]
+    for name, dt, out_dt, compute, amax, mult_rows in candidates:
+        def run(name=name, dt=dt, out_dt=out_dt, compute=compute, amax=amax, mult_rows=mult_rows):
+            rows, hrows = n * mult_rows, block * mult_rows
+            x, w = operands(rows, D, D, dt, amax, device)
+            x4, wv = operands(rows, 4 * D, D, dt, amax, device)
+            _, wk = operands(4, D, 4 * D, dt, amax, device)
+            xh, wh = operands(hrows, D, V, dt, amax, device)
+            o = torch.empty(rows, D, device=device, dtype=out_dt)
+            o4 = torch.empty(rows, 4 * D, device=device, dtype=out_dt)
+            oh = torch.empty(hrows, wh.shape[0], device=device, dtype=out_dt)
+
+            def layer_products():
+                for _ in range(LAYERS):
+                    for _ in range(5):
+                        blas.gemm(x, w, o, compute)
+                    blas.gemm(x, wk, o4, compute)
+                    blas.gemm(x4, wv, o, compute)
+
+            head = lambda: [blas.gemm(xh, wh, oh, compute) for _ in range(n // block)]
+
+            def step():
+                layer_products()
+                kernels()
+                head()
+                pipeline_blocks()
+
+            first, steady, count = spin(step, device, 2.0 if SMOKE else 20.0)
+            tok_s = n / (steady / 1e3)
+            usd = USD_PER_HOUR / (tok_s * BYTES_PER_TOKEN * 3600 / 1e9)
+            log(f"  {name:26s} {count:4d} steps: first three {first:8.2f} ms, last third {steady:8.2f} ms -> "
+                f"{tok_s:8.0f} tok/s  ${usd:.3f}/GB   GPU after: {gpu_state()}")
+            parts = {}
+            for part, fn in (("layer products", layer_products), ("layer kernels", kernels), ("head", head),
+                             ("pipeline", pipeline_blocks)):
+                parts[part] = spin(fn, device, 0.5 if SMOKE else 4.0)[1]
+            log("    parts alone, sustained 4 s each: " + ", ".join(f"{k} {v:.2f} ms" for k, v in parts.items())
+                + f" (sum {sum(parts.values()):.2f} ms)")
+            SUMMARY.append(dict(rows=n, products=name + ", synthetic step sustained 20 s",
+                                products_ms=f"{parts['layer products'] + parts['head']:.2f}",
+                                layer_kernels_ms=f"{parts['layer kernels']:.2f}",
+                                pipeline_ms=f"{parts['pipeline']:.2f}", tok_s=f"{tok_s:.0f}",
+                                usd_per_gb=f"{usd:.3f}", meets_threshold=tok_s >= THRESHOLD_TOK_S))
+
+        guarded(f"sustained {name}", run)
+        torch.cuda.empty_cache()
+        flush()
 
 
 def cuda_module():
@@ -780,6 +887,8 @@ def main():
         layer_reference(b)
         log("  layer reference ran on this device (no CUDA kernels here)")
     guarded("pipeline", lambda: pipeline(mod, device, parts))
+    if blas is not None and mod is not None:
+        guarded("sustained", lambda: sustained(blas, mod, device))
     summary(step_ms, parts)
     log(f"\nDONE in {(time.time() - T_START) / 60:.1f} min")
 

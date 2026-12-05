@@ -192,9 +192,22 @@ products are exact, the library `exp`, `sigmoid` and layer norm are not, so the 
 (`run-2/`): W8 A12 -0.05 % bpb and 100 % identical integers between the T4 and the CPU, across batch shapes, rows
 and neighbours (R-126 DONE, criterion met); 3,944-5,405 tok/s as PyTorch operations**; as PyTorch operations the exact engine runs at 5,177-6,982
 tok/s ($2.70-3.64 per raw GB; fp32 9,677 in the same run). 10-bit activations into the head only (one exact
-chunk) cost +0.16 % in total (laptop). **R-128** (`notebooks/kernel-ceiling-probe.py`: `cublasGemmEx` products on
-integer operands, six fused layer kernels and the pipeline kernels, timed in isolation on random data; the CUDA
-source compiles with NVRTC and emits no FMA) is queued on Kaggle, not measured yet. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
+chunk) cost +0.16 % in total (laptop). **R-127 and R-128, MEASURED 2026-12-05
+(`notebooks/kernel-ceiling-probe.py`, `data/benchmark/results/kernel-ceiling-probe/run-2/`, T4, no model, random
+data with the real shapes; `run-1/` has a void fp16 reference):** exact products exist in cuBLAS at tensor-core
+speed (`cublasGemmEx` fp16 operands with fp32 accumulation 31-42 TFLOPS on the layer shapes, int8 with int32
+accumulation 41-70, both equal to int64; column chunks through the library cost 10x; the head runs at 12-13
+TFLOPS and int8 -> int32 refuses it); six fused CUDA kernels for the work between the products of a layer are
+bit for bit identical to the PyTorch operations and 19x faster; the division-free pipeline kernels cost 0.00185
+ms per row (6 % over the amended criterion). **A synthetic exact step run back to back for 20 s gives 40,252
+tok/s = $0.468 per raw GB against the 57,000 tok/s of the text threshold; the card is power-capped (1,485 ->
+1,260 MHz) and not even the non-exact fp16 product reaches the threshold in bursts (51,985). Gate 3 NOT met: the
+stop rule fired, Fase 22 is STOPPED, R-129 and R-130 are not built, and the Fase 20 verdict stands.** Cost on the
+same T4: $28-32 (product) -> $3.77 -> $0.95 -> $0.47. Reusable: the portable arithmetic (identical integers on
+GPU and CPU for any batch at no ratio cost) and the probes. Owner's decisions, none taken: a paid measurement
+on a larger card, market validation first (ts_zip, REPORTED from its page on 2026-12-05, already offers RWKV 169M
+at up to 1 MB/s on an RTX 4090 with output that "does not depend on the exact GPU or CPU model"), or closing the
+storage line. Do not start engine work without one of them. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
 market not validated, ts_zip REPORTED near the same point). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /

@@ -5,31 +5,35 @@
 
 ---
 
-## Prioridad vigente (2026-12-05) — ver Fase 22
+## Prioridad vigente (2026-12-05) — Fase 22 DETENIDA por su regla de parada
 
-**Qué cambia**: el dueño pide rehacer el producto en una versión nueva desde cero con lo aprendido (coherencia
-matemática, paralelizable, sin exigir CPU / edge) hasta encontrar un punto de coste / beneficio viable, sin
-costes ocultos (nada de despliegues en la nube ni medidas de pago: portátil y cuota gratuita de Kaggle, $0).
-Informe: `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`.
+**Qué pasó**: el dueño pidió rehacer el producto desde cero con lo aprendido (coherencia matemática,
+paralelizable, sin exigir CPU / edge) hasta encontrar un punto de coste / beneficio viable, sin costes ocultos
+(portátil y cuota gratuita de Kaggle, $0). Se hizo puerta a puerta el mismo día. Informe con el veredicto:
+`docs/internal/research/fase22-gpu-native-engine-2026-12-05.md` (sección 7).
 
-**Evidencia nueva (MEDIDA, T4, una ejecución)**: con el mismo arnés que dio $3.77/GB a Mamba-130M, RWKV-4 Pile
-169M (Apache-2.0, estado recurrente 13x menor) da **19,772 tok/s = $0.95/GB a 1.020 bpb** (+10.3 % frente a
-Mamba) y no colapsa sin reinicio. Faltan 2.9x para el umbral de texto ($0.33/GB = 57,000 tok/s en T4).
-
-| Orden | Tarea | Qué decide | Estado |
+| Orden | Tarea | Qué decidía | Resultado (MEDIDO, T4 de Kaggle, una ejecución cada uno) |
 |---|---|---|---|
-| 0 | R-125 — backbone de estado vectorial en T4 | si el muro de Mamba era el estado | HECHO (2026-12-04): 4x, +10.3 % bpb |
-| 1 | R-126 — enteros del codificador exactos por construcción (productos W8 x A-bits exactos en fp32, pipeline entero) | si el archivo es reproducible con cualquier lote y dispositivo, y cuánto ratio y velocidad cuesta | HECHO (2026-12-05): motor portátil W8 A12 -0.05 % de bpb en 359 KB, enteros 100 % idénticos entre lotes, filas y GPU / CPU; 3.9-5.4K tok/s en operaciones de PyTorch |
-| 2 | R-127 — pipeline entero barato (top-K o sumas acumuladas en dos niveles) | si la tubería de probabilidad cabe en el 10 % del presupuesto del umbral (criterio enmendado) | Ratio CUMPLIDO (2026-12-05): sin división -0.004 % de bpb; tiempo con kernel en cola |
-| 3 | R-128 — kernels de producto (int8 en tensor cores, paso fusionado) medidos aislados | si la T4 llega a 57,000 tok/s equivalentes | kernel `kernel-ceiling-probe` en cola (2026-12-05) |
-| 4 | R-129 — motor en el producto (plugin CUDA + host Rust, BACKBONE y tier numérico nuevos, decodificador CPU de referencia) | producto | condicionada a R-128 |
-| 5 | R-130 — cara a cara en prosa con ts_zip y paq8px, coste por GB medido | si queda algo que ofrecer | condicionada a R-129 |
+| 0 | R-125 — backbone de estado vectorial | si el muro de Mamba era el estado | HECHO: RWKV-4 169M 19,772 tok/s = $0.95/GB a 1.020 bpb (Mamba $3.77) |
+| 1 | R-126 — enteros del codificador exactos por construcción | si el archivo es reproducible con cualquier lote y dispositivo | HECHO, CUMPLE: motor portátil W8 A12 -0.05 % de bpb, enteros 100 % idénticos entre lotes, filas y GPU / CPU |
+| 2 | R-127 — tubería de probabilidad sin división | si cabe en el 10 % del presupuesto del umbral | HECHO: ratio -0.004 % (cumple); tiempo 0.00185 ms por fila, un 6 % por encima |
+| 3 | R-128 — partes de un paso nativo medidas aisladas | si la T4 llega a 57,000 tok/s | HECHO, **NO CUMPLE**: paso sintético sostenido 40,252 tok/s = **$0.47/GB**; tarjeta limitada por potencia |
+| 4 | R-129 — motor en el producto | producto | **NO SE CONSTRUYE** (regla de parada) |
+| 5 | R-130 — cara a cara con ts_zip y paq8px | si queda algo que ofrecer | **NO SE CONSTRUYE** (regla de parada) |
 
-**Regla de parada**: si tras R-126 + R-128 el coste medido en T4 sigue por encima de $0.33 por GB bruto, la fase
-se detiene y se documenta; una tarjeta mayor es un recurso de pago y no se mide sin aprobación expresa del dueño.
+**Veredicto**: el coste bajó 60-70x desde el producto ($28-32/GB) y sigue por encima del valor de los bytes
+($0.33/GB en 7 años de almacenamiento caliente de texto), sin margen que buscar en esta tarjeta. **El veredicto
+de la Fase 20 sigue vigente**, ahora con tres medidas propias (Fase 20, techo de la Fase 21, Fase 22).
 
-**Lo que NO cambia**: el valor es solo prosa (E2 / E3), el mercado sigue sin validar (R-116) y ts_zip ya ocupa
-un punto cercano (cifra de terceros). El veredicto de la Fase 20 sigue vigente hasta medir R-128.
+**Lo que queda aprovechable**: la aritmética portátil (enteros idénticos en GPU y CPU con cualquier lote, sin
+perder ratio), la medida de que cuBLAS da productos exactos a velocidad de tensor cores, y las sondas.
+
+**Decisiones que son del dueño (ninguna tomada)**: (1) pagar una medida de la misma sonda en una tarjeta mayor
+alquilada (minutos); (2) antes de eso, validar que alguien paga por comprimir prosa (R-116) — ts_zip ya ocupa
+ese punto gratis y declara reproducibilidad entre máquinas; (3) o dar por cerrada la línea de almacenamiento y
+dejar Redukt como demostrador. Recomendación del autor: no construir el motor (sección 7 del informe).
+
+**No hay trabajo en curso.** Sin nueva evidencia o decisión del dueño no se abre otra fase.
 
 ---
 
@@ -3464,6 +3468,8 @@ R-119 — y la cabeza de dos niveles está MEDIDA y no cumple el umbral de +5 %:
 > **Informe**: `docs/internal/research/fase22-gpu-native-engine-2026-12-05.md`.
 > **Budget**: $0 (portátil + cuota gratuita de Kaggle). Sin despliegues en la nube ni hardware alquilado.
 > **Regla de parada**: coste medido en T4 > $0.33/GB tras R-126 + R-128 -> la fase se detiene.
+> **Estado**: DETENIDA el 2026-12-05 por la regla de parada (R-128: $0.47/GB sostenido). R-129 y R-130 no se
+> construyen.
 
 **Diseño (derivado de lo medido)**: ecuación de coste primero; estado recurrente vectorial; segmentos
 independientes (todo el paralelismo es entre segmentos y entre filas de cada capa: dentro de un segmento la
@@ -3517,7 +3523,11 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
     versión 3 del kernel, que entra cuando salga la 2 (límite de dos sesiones de GPU en Kaggle)
 
 - R-127: Pipeline entero barato (puerta 2)
-  - **Estado**: parte de ratio MEDIDA y cumplida (2026-12-05); tiempo en T4 con `kernel-ceiling-probe` en cola
+  - **Estado**: HECHA (2026-12-05). Ratio CUMPLIDO; tiempo un 6 % por encima del criterio enmendado
+  - **Tiempo en T4 (`data/benchmark/results/kernel-ceiling-probe/run-2/`)**: kernels de codificar y decodificar
+    iguales a la referencia de PyTorch; 0.00185 ms por fila con N=2048 (0.00311 con N=8192), 13-22x más rápido
+    que la tubería de la puerta 1 en operaciones de PyTorch; el límite es leer dos veces la salida de la cabeza
+    (3.3 GB por paso con N=8192)
   - **Qué**: frecuencia = valor de tabla + 1, total = su suma (< 2^47): sin división ni suma acumulada de 50,277
     términos; el codificador necesita dos sumas por fila y el decodificador una búsqueda en dos niveles
   - **Resultado local**: **-0.004 % de bpb** frente a fp32; la búsqueda del decodificador devuelve el token en
@@ -3528,7 +3538,22 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
     presupuesto del umbral (<= 0.00175 ms por fila y paso en T4) con <= +0.1 % de bpb
 
 - R-128: Kernels de producto medidos aislados (puerta 3)
-  - **Estado**: kernel `kernel-ceiling-probe` (versión 1) en la cola de GPU de Kaggle (2026-12-05)
+  - **Estado**: HECHA (2026-12-05). Criterio **NO CUMPLIDO**: 40,252 tok/s sostenidos frente a 57,000
+  - **Resultado (`data/benchmark/results/kernel-ceiling-probe/run-2/`, T4, una ejecución; `run-1/` tiene una
+    fila de referencia inválida por un escalar mal tipado)**:
+    - productos exactos a velocidad de tensor cores SÍ existen en cuBLAS: operandos fp16 con acumulación fp32
+      31-42 TFLOPS en las formas de capa (un 14 % más caro que el fp16 no exacto), int8 con acumulación int32
+      41-70 TFLOPS; ambos iguales a un producto int64
+    - trocear por columnas a través de la librería cuesta 10x (cada trozo escribe una salida completa); la
+      cabeza corre a 12-13 TFLOPS en cualquier vía y la vía int8 -> int32 la rechaza (estado 15)
+    - los seis kernels fusionados de una capa son idénticos bit a bit a las operaciones de PyTorch y 19x más
+      rápidos (0.0058 ms por fila y paso)
+    - suma de partes en ráfagas: 48,404 tok/s ($0.39/GB); **paso sintético sostenido 20 s: 203.5 ms por 8,192
+      filas = 40,252 tok/s = $0.468/GB** (productos de capa 76.9 ms, kernels 52.3, cabeza 57.4, tubería 23.8);
+      la tarjeta marca límite de potencia (máscara 0x4), 70 C, y baja de 1,485 a 1,260 MHz
+    - ni el producto fp16 no exacto de la librería llega al umbral en ráfagas (51,985 tok/s)
+  - **Local (`exact-integer-probe/local/run-7-...`)**: W7 A11 +0.53 %, W6 A12 +1.35 %, cabeza con 8 bits +2.5 %;
+    ninguna configuración deja las matrices de 3072 columnas en un solo trozo
   - **Qué**: `notebooks/kernel-ceiling-probe.py`, sin modelo, datos aleatorios con las formas reales: (1)
     productos por `cublasGemmEx` con operandos fp16 y acumulación fp32, e int8 con acumulación int32 / fp32,
     cada uno contra un producto int64; (2) todo lo que hay entre los productos de una capa en seis kernels CUDA
@@ -3538,17 +3563,20 @@ antes de entrenar nada; sin CM en el dispositivo al principio.
   - **Criterio**: >= 57,000 tok/s equivalentes en T4 ($0.33/GB)
 
 - R-129: Motor en el producto (puerta 4)
-  - **Estado**: CONDICIONADA a R-128
+  - **Estado**: NO SE CONSTRUYE (regla de parada, 2026-12-05)
   - **Qué**: plugin CUDA + host Rust, BACKBONE id y tier numérico nuevos en RDKT, decodificador CPU de referencia
   - **Criterio**: roundtrip + CRC, batch == single, bytes GPU == CPU
 
 - R-130: Cara a cara en prosa (puerta 5)
-  - **Estado**: CONDICIONADA a R-129
+  - **Estado**: NO SE CONSTRUYE (regla de parada, 2026-12-05). Dato de terceros leído el 2026-12-05 en la página
+    de ts_zip: RWKV 169M v4, 1.106 bpb en enwik8, hasta 1 MB/s en RTX 4090, evaluación "determinista y
+    reproducible" que no depende de la GPU, la CPU ni los hilos, binarios gratuitos sin licencia declarada
   - **Criterio**: coste por GB medido frente a ts_zip y paq8px; decir si queda un punto que ninguna herramienta
     gratuita ocupe
 
-**Estado de la fase**: ABIERTA el 2026-12-05. R-125 y R-126 HECHAS; R-127 con el ratio cumplido y el tiempo en cola; R-128 con el kernel en cola;
-R-129 y R-130 condicionadas.
+**Estado de la fase**: DETENIDA el 2026-12-05 por su regla de parada. R-125, R-126, R-127 y R-128 HECHAS (R-128
+no cumple: $0.47/GB sostenido en T4 frente a $0.33); R-129 y R-130 NO SE CONSTRUYEN. Reabrirla es decisión del
+dueño (tarjeta mayor de pago o validación de mercado).
 
 ---
 
@@ -3927,3 +3955,4 @@ R-129 y R-130 condicionadas.
 | 2026-12-05 | **Motor portátil y R-127 (parte local)**: `PortableEngine` quita las últimas operaciones de librería (exp / sigmoide con polinomio de operaciones IEEE sueltas, layer norm con sumas enteras): W8 A12 **+0.08 %** de bpb, A10 +0.95 % (`local/run-4-portable-engine.txt`). **R-127**: tubería de probabilidad sin división (frecuencia = tabla + 1) **-0.004 %**; búsqueda en dos niveles del decodificador comprobada; criterio enmendado (la cabeza es el 29.6 % de las multiplicaciones del paso: "cabeza + tubería <= 15 %" era inalcanzable). **R-128**: `notebooks/kernel-ceiling-probe.py` enviado a Kaggle (productos cuBLAS con operandos enteros, kernels de capa fusionados, tubería), en cola |
 | 2026-12-05 | **R-126 MEDIDA en T4** (`data/benchmark/results/exact-integer-probe/run-1/`, 359 KB de enwik8): W8 A12 **-0.06 %** de bpb frente a fp32 (A10 +0.66 %, A8 +9.6 %), enteros **100 % idénticos entre formas de lote y filas**; **GPU == CPU falla (3-18 %)** con `exp` / `sigmoid` / layer norm de librería, como preveía el diseño -> el motor portátil es obligatorio (comprobación entre dispositivos en cola, versión 3); 5,177-6,982 tok/s en operaciones de PyTorch ($2.70-3.64/GB). Local: escalas calibradas en enwik8 y puntuando `dickens` +0.42 %; cabeza con 10 bits +0.16 % |
 | 2026-12-05 | **R-126 HECHA: el motor portátil da enteros idénticos entre GPU y CPU** (`exact-integer-probe/run-2/`, T4 frente al Xeon del mismo host, 359 KB): W8 A12 **-0.05 %** de bpb, 100 % de pasos idénticos entre dispositivos, formas de lote, filas y vecinos (el motor exacto con funciones de librería: 3.1 % frente a la CPU). El archivo deja de depender de la máquina. Coste en operaciones de PyTorch: 3,944-5,405 tok/s; la forma nativa se mide en R-128 (kernel en cola) |
+| 2026-12-05 | **R-127 y R-128 MEDIDAS; Fase 22 DETENIDA por su regla de parada** (`data/benchmark/results/kernel-ceiling-probe/run-2/`, T4). cuBLAS da productos exactos a velocidad de tensor cores (fp16 -> fp32 31-42 TFLOPS, int8 -> int32 41-70, iguales a int64); los kernels fusionados de capa son idénticos bit a bit a PyTorch y 19x más rápidos; la tubería sin división cuesta 0.00185 ms por fila (6 % sobre su criterio). **Paso sintético sostenido 20 s: 40,252 tok/s = $0.468/GB frente a 57,000 / $0.33**; la T4 queda limitada por potencia (1,485 -> 1,260 MHz) y ni el producto no exacto llega al umbral. R-129 y R-130 no se construyen. Recorrido del coste en la misma tarjeta: $28-32 (producto) -> $3.77 -> $0.95 -> $0.47. El veredicto de la Fase 20 sigue vigente; decisiones pendientes del dueño en "Prioridad vigente" |

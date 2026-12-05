@@ -1,0 +1,109 @@
+
+========================================================================
+  1. Setup   [t+0.0 min]
+========================================================================
+  torch 2.11.0+cu130, device cuda, Tesla T4, CUDA 13.0
+  cuBLAS: /usr/local/lib/python3.13/dist-packages/nvidia/cu13/lib/libcublas.so.13
+  cupy 14.0.1
+  fp16 -> fp32   random signs, K = 768 (1 chunk): max |difference| 0; all operands at the maximum (12 chunks): max |difference| 0
+  int8 -> int32  random signs, K = 768 (1 chunk): max |difference| 0; all operands at the maximum (1 chunk): max |difference| 0
+  int8 -> fp32   random signs, K = 768 (1 chunk): max |difference| 0; all operands at the maximum (1 chunk): max |difference| 0
+
+========================================================================
+  2. Products (cublasGemmEx; one product of each shape, N rows)   [t+0.0 min]
+========================================================================
+  step of one row = 60 x layer + 12 x ffn key + 12 x ffn value + head = 130.6 M multiply-adds
+  N=2048  fp32           layer        768 ->   768      0.977 ms    2.47 TFLOPS
+  N=2048  fp32           ffn key      768 ->  3072      3.520 ms    2.75 TFLOPS
+  N=2048  fp32           ffn value   3072 ->   768      3.489 ms    2.77 TFLOPS
+  N=2048  fp32           head         768 -> 50277     46.117 ms    3.43 TFLOPS
+  N=2048  fp32           all products of a step:    188.86 ms = 0.09222 ms per row ->     10844 tok/s if nothing else cost anything
+  N=2048  fp16 -> fp16   layer        768 ->   768      0.015 ms  157.84 TFLOPS
+  N=2048  fp16 -> fp16   ffn key      768 ->  3072      0.061 ms  157.22 TFLOPS
+  N=2048  fp16 -> fp16   ffn value   3072 ->   768      0.014 ms  671.07 TFLOPS
+  N=2048  fp16 -> fp16   head         768 -> 50277      0.896 ms  176.51 TFLOPS
+  N=2048  fp16 -> fp16   all products of a step:      2.72 ms = 0.00133 ms per row ->    751617 tok/s if nothing else cost anything
+  N=2048  fp16 -> fp32   layer        768 ->   768      0.093 ms   26.09 TFLOPS
+  N=2048  fp16 -> fp32   ffn key      768 ->  3072      0.322 ms   29.97 TFLOPS
+  N=2048  fp16 -> fp32   ffn value   3072 ->   768      0.296 ms   32.68 TFLOPS
+  N=2048  fp16 -> fp32   head         768 -> 50277     23.308 ms    6.79 TFLOPS
+  N=2048  fp16 -> fp32   all products of a step:     36.28 ms = 0.01772 ms per row ->     56446 tok/s if nothing else cost anything
+  N=2048  int8 -> int32  layer        768 ->   768      0.088 ms   27.39 TFLOPS
+  N=2048  int8 -> int32  ffn key      768 ->  3072      0.268 ms   36.03 TFLOPS
+  N=2048  int8 -> int32  ffn value   3072 ->   768      0.226 ms   42.72 TFLOPS
+  N=2048 int8 -> int32 head: FAILED RuntimeError: cublasGemmEx status 15
+    raise RuntimeError(f"cublasGemmEx status {status}")
+  N=2048  int8 -> fp32   layer        768 ->   768      0.491 ms    4.92 TFLOPS
+  N=2048  int8 -> fp32   ffn key      768 ->  3072      1.862 ms    5.19 TFLOPS
+  N=2048  int8 -> fp32   ffn value   3072 ->   768      1.860 ms    5.19 TFLOPS
+  N=2048  int8 -> fp32   head         768 -> 50277     39.495 ms    4.00 TFLOPS
+  N=2048  int8 -> fp32   all products of a step:    113.59 ms = 0.05546 ms per row ->     18030 tok/s if nothing else cost anything
+  N=2048  fp16 -> fp32 in  6 chunks  layer          1.014 ms    2.38 TFLOPS
+  N=2048  fp16 -> fp32 in  6 chunks  ffn key        3.949 ms    2.45 TFLOPS
+  N=2048  fp16 -> fp32 in 14 chunks  ffn value      3.185 ms    3.03 TFLOPS
+  N=2048  fp16 -> fp32 in  1 chunks  head          13.016 ms   12.15 TFLOPS
+  N=2048  fp16 -> fp32 chunked, all products of a step:    159.43 ms ->     12846 tok/s
+  N=8192  fp32           layer        768 ->   768      1.396 ms    6.92 TFLOPS
+  N=8192  fp32           ffn key      768 ->  3072      6.319 ms    6.12 TFLOPS
+  N=8192  fp32           ffn value   3072 ->   768      6.840 ms    5.65 TFLOPS
+  N=8192  fp32           head         768 -> 50277    141.010 ms    4.49 TFLOPS
+  N=8192  fp32           all products of a step:    382.66 ms = 0.04671 ms per row ->     21408 tok/s if nothing else cost anything
+  N=8192  fp16 -> fp16   layer        768 ->   768      0.061 ms  158.58 TFLOPS
+  N=8192  fp16 -> fp16   ffn key      768 ->  3072      0.223 ms  173.55 TFLOPS
+  N=8192  fp16 -> fp16   ffn value   3072 ->   768      0.061 ms  637.30 TFLOPS
+  N=8192  fp16 -> fp16   head         768 -> 50277      3.558 ms  177.80 TFLOPS
+  N=8192  fp16 -> fp16   all products of a step:     10.62 ms = 0.00130 ms per row ->    771737 tok/s if nothing else cost anything
+  N=8192  fp16 -> fp32   layer        768 ->   768      0.315 ms   30.63 TFLOPS
+  N=8192  fp16 -> fp32   ffn key      768 ->  3072      1.156 ms   33.44 TFLOPS
+  N=8192  fp16 -> fp32   ffn value   3072 ->   768      1.401 ms   27.60 TFLOPS
+  N=8192  fp16 -> fp32   head         768 -> 50277     60.633 ms   10.43 TFLOPS
+  N=8192  fp16 -> fp32   all products of a step:    110.24 ms = 0.01346 ms per row ->     74311 tok/s if nothing else cost anything
+  N=8192  int8 -> int32  layer        768 ->   768      0.236 ms   40.96 TFLOPS
+  N=8192  int8 -> int32  ffn key      768 ->  3072      0.926 ms   41.76 TFLOPS
+  N=8192  int8 -> int32  ffn value   3072 ->   768      0.552 ms   70.06 TFLOPS
+  N=8192 int8 -> int32 head: FAILED RuntimeError: cublasGemmEx status 15
+    raise RuntimeError(f"cublasGemmEx status {status}")
+  N=8192  int8 -> fp32   layer        768 ->   768      1.354 ms    7.14 TFLOPS
+  N=8192  int8 -> fp32   ffn key      768 ->  3072      8.637 ms    4.48 TFLOPS
+  N=8192  int8 -> fp32   ffn value   3072 ->   768     10.092 ms    3.83 TFLOPS
+  N=8192  int8 -> fp32   head         768 -> 50277    167.782 ms    3.77 TFLOPS
+  N=8192  int8 -> fp32   all products of a step:    473.73 ms = 0.05783 ms per row ->     17292 tok/s if nothing else cost anything
+  N=8192  fp16 -> fp32 in  6 chunks  layer          3.938 ms    2.45 TFLOPS
+  N=8192  fp16 -> fp32 in  6 chunks  ffn key       15.015 ms    2.57 TFLOPS
+  N=8192  fp16 -> fp32 in 14 chunks  ffn value     11.453 ms    3.37 TFLOPS
+  N=8192  fp16 -> fp32 in  1 chunks  head          53.999 ms   11.72 TFLOPS
+  N=8192  fp16 -> fp32 chunked, all products of a step:    607.89 ms ->     13476 tok/s
+
+========================================================================
+  3. Work between the products of one layer, as six fused kernels   [t+0.4 min]
+========================================================================
+  kernels against the PyTorch operations (256 rows), elements that differ: {'x': 0, 'xa': 0, 'xf': 0, 'aa': 0, 'bb': 0, 'pp': 0, 'mean': 0, 'rstd': 0, 'qk': 0, 'qr': 0, 'qv': 0, 'qo': 0, 'q4': 0}
+  bit for bit identical: True
+  N=2048  six fused kernels    1.018 ms per layer (0.00596 ms per row and step); as PyTorch operations   19.382 ms (19.0x)
+  N=8192  six fused kernels    3.957 ms per layer (0.00580 ms per row and step); as PyTorch operations   75.645 ms (19.1x)
+
+========================================================================
+  4. Probability pipeline without division (striped order)   [t+0.4 min]
+========================================================================
+  reference: frequencies from 4 to 1079569, totals up to 2^34.7
+  encode kernel == PyTorch reference (low, freq, total): True
+  decode kernel finds the coded token at the first, middle and last value of its interval: True
+  N=2048  encode    3.499 ms  decode    3.857 ms  (0.00188 ms per row); gate 1 pipeline as PyTorch operations      83.9 ms (22x)
+  N=8192  encode   24.043 ms  decode   21.251 ms  (0.00293 ms per row); gate 1 pipeline as PyTorch operations     333.6 ms (14x)
+
+========================================================================
+  5. Sum of the parts (DERIVED from the isolated measurements)   [t+0.5 min]
+========================================================================
+  threshold for text at $0.25/h: 57,000 tok/s = 0.01754 ms per row and step
+  N=2048  fp16 -> fp16                                     products     2.72 ms + kernels   12.21 + pipeline   3.86 ->   108968 tok/s  $0.173/GB
+  N=2048  fp16 -> fp32                                     products    36.28 ms + kernels   12.21 + pipeline   3.86 ->    39119 tok/s  $0.481/GB
+  N=2048  fp16 -> fp32, chunked                            products   159.43 ms + kernels   12.21 + pipeline   3.86 ->    11670 tok/s  $1.614/GB
+  N=2048  fp32                                             products   188.86 ms + kernels   12.21 + pipeline   3.86 ->     9994 tok/s  $1.885/GB
+  N=2048  int8 -> fp32                                     products   113.59 ms + kernels   12.21 + pipeline   3.86 ->    15795 tok/s  $1.192/GB
+  N=8192  fp16 -> fp16                                     products    10.62 ms + kernels   47.48 + pipeline  24.04 ->    99731 tok/s  $0.189/GB
+  N=8192  fp16 -> fp32                                     products   110.24 ms + kernels   47.48 + pipeline  24.04 ->    45069 tok/s  $0.418/GB
+  N=8192  fp16 -> fp32, chunked                            products   607.89 ms + kernels   47.48 + pipeline  24.04 ->    12057 tok/s  $1.562/GB
+  N=8192  fp32                                             products   382.66 ms + kernels   47.48 + pipeline  24.04 ->    18037 tok/s  $1.044/GB
+  N=8192  int8 -> fp32                                     products   473.73 ms + kernels   47.48 + pipeline  24.04 ->    15024 tok/s  $1.254/GB
+
+DONE in 0.5 min

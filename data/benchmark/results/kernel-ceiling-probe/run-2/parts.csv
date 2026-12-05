@@ -1,0 +1,11 @@
+rows,part,ms,ms_per_row
+2048,six fused kernels of one layer,1.015,0.000496
+2048,same work as PyTorch operations,19.400,0.009473
+8192,six fused kernels of one layer,3.931,0.000480
+8192,same work as PyTorch operations,75.818,0.009255
+2048,encode kernel,3.488,0.001703
+2048,decode kernel,3.786,0.001849
+2048,"gate 1 pipeline, PyTorch (scaled)",83.177,0.040614
+8192,encode kernel,25.478,0.003110
+8192,decode kernel,20.097,0.002453
+8192,"gate 1 pipeline, PyTorch (scaled)",335.814,0.040993
