@@ -188,8 +188,9 @@ step's multiply-adds, so "head + pipeline <= 15 %" was unreachable; now: pipelin
 **R-126 on the T4, MEASURED 2026-12-05** (`exact-integer-probe/run-1/`, 359 KB of enwik8, one run): fp32
 1.01988 bpb; exact W8 A12 **-0.06 %** (A10 +0.66 %, A8 +9.6 %); exact engines 100 % identical across N = 1 / 8 /
 128, rows and neighbours (fp32 4-8 %); **GPU against CPU only 3-18 % identical for the exact engine** — the
-products are exact, the library `exp`, `sigmoid` and layer norm are not, so the portable engine is mandatory (its
-device check is version 3 of the kernel, queued); as PyTorch operations the exact engine runs at 5,177-6,982
+products are exact, the library `exp`, `sigmoid` and layer norm are not, so the portable engine is mandatory. **Portable engine on the T4
+(`run-2/`): W8 A12 -0.05 % bpb and 100 % identical integers between the T4 and the CPU, across batch shapes, rows
+and neighbours (R-126 DONE, criterion met); 3,944-5,405 tok/s as PyTorch operations**; as PyTorch operations the exact engine runs at 5,177-6,982
 tok/s ($2.70-3.64 per raw GB; fp32 9,677 in the same run). 10-bit activations into the head only (one exact
 chunk) cost +0.16 % in total (laptop). **R-128** (`notebooks/kernel-ceiling-probe.py`: `cublasGemmEx` products on
 integer operands, six fused layer kernels and the pipeline kernels, timed in isolation on random data; the CUDA

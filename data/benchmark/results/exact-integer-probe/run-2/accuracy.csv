@@ -1,0 +1,8 @@
+variant,bytes,cdf_bpb,vs_fp32_pct,seconds
+fp32,359001,1.01988,+0.000,43.2
+fp32 + int pipeline,359001,1.01988,+0.000,46.2
+fp32 + direct pipeline,359001,1.01989,+0.001,45.1
+exact W8 A10 max,359001,1.02664,+0.663,82.4
+exact W8 A12 max,359001,1.01929,-0.058,148.1
+portable W8 A10 max,359001,1.02628,+0.627,212.7
+portable W8 A12 max,359001,1.01933,-0.054,280.8

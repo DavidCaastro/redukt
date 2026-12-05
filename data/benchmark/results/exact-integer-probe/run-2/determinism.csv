@@ -1,0 +1,34 @@
+variant,check,identical_fraction,first_difference_at
+fp32,run to run (N=1 twice),1.00000,-1
+fp32,"N=1 vs N=8, position 5",0.04688,0
+fp32,"N=1 vs N=128, position 76",0.08203,0
+fp32,"N=1 vs N=128, position 3, other rows changed",0.04297,0
+fp32,"this device vs CPU, 96 steps",0.05208,0
+fp32 + int pipeline,run to run (N=1 twice),1.00000,-1
+fp32 + int pipeline,"N=1 vs N=8, position 5",0.34766,0
+fp32 + int pipeline,"N=1 vs N=128, position 76",0.29688,0
+fp32 + int pipeline,"N=1 vs N=128, position 3, other rows changed",0.29688,0
+fp32 + direct pipeline,run to run (N=1 twice),1.00000,-1
+fp32 + direct pipeline,"N=1 vs N=8, position 5",0.24219,0
+fp32 + direct pipeline,"N=1 vs N=128, position 76",0.23438,0
+fp32 + direct pipeline,"N=1 vs N=128, position 3, other rows changed",0.23438,0
+exact W8 A10 max,run to run (N=1 twice),1.00000,-1
+exact W8 A10 max,"N=1 vs N=8, position 5",1.00000,-1
+exact W8 A10 max,"N=1 vs N=128, position 76",1.00000,-1
+exact W8 A10 max,"N=1 vs N=128, position 3, other rows changed",1.00000,-1
+exact W8 A10 max,"this device vs CPU, 96 steps",0.17708,17
+exact W8 A12 max,run to run (N=1 twice),1.00000,-1
+exact W8 A12 max,"N=1 vs N=8, position 5",1.00000,-1
+exact W8 A12 max,"N=1 vs N=128, position 76",1.00000,-1
+exact W8 A12 max,"N=1 vs N=128, position 3, other rows changed",1.00000,-1
+exact W8 A12 max,"this device vs CPU, 96 steps",0.03125,2
+portable W8 A10 max,run to run (N=1 twice),1.00000,-1
+portable W8 A10 max,"N=1 vs N=8, position 5",1.00000,-1
+portable W8 A10 max,"N=1 vs N=128, position 76",1.00000,-1
+portable W8 A10 max,"N=1 vs N=128, position 3, other rows changed",1.00000,-1
+portable W8 A10 max,"this device vs CPU, 96 steps",1.00000,-1
+portable W8 A12 max,run to run (N=1 twice),1.00000,-1
+portable W8 A12 max,"N=1 vs N=8, position 5",1.00000,-1
+portable W8 A12 max,"N=1 vs N=128, position 76",1.00000,-1
+portable W8 A12 max,"N=1 vs N=128, position 3, other rows changed",1.00000,-1
+portable W8 A12 max,"this device vs CPU, 96 steps",1.00000,-1

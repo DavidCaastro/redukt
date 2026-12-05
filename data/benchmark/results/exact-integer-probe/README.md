@@ -19,4 +19,8 @@ section 4.
 `probe-report.txt`, `accuracy.csv`, `determinism.csv`, `throughput.csv`. fp32 1.01988 bpb; exact W8 A12 with
 maximum clipping -0.06 %, W8 A10 +0.66 %, W8 A8 +9.6 %; exact engines 100 % identical across batch shapes and
 rows; **GPU against CPU only 3-18 % identical** (library `exp`, `sigmoid`, layer norm); 5,177-6,982 tok/s as
-PyTorch operations ($2.70-3.64 per raw GB). Version 3 (portable engine, device check) goes to `run-2/`.
+PyTorch operations ($2.70-3.64 per raw GB). 
+`run-2/` is version 3 of the kernel (same day, 25 min, same segments) with the portable engine: **portable W8
+A12 -0.05 % bpb, 100 % identical across batch shapes, rows and between the T4 and the CPU** (the exact engine
+with library functions: 3.1 % against the CPU); portable W8 A10 +0.63 %, also 100 %; division-free pipeline
++0.001 %; 3,944-5,405 tok/s as PyTorch operations.

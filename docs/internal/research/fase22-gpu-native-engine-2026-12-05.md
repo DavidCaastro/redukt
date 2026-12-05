@@ -162,8 +162,25 @@ fits one chunk and the portable engine loses **+0.16 %** in total (11 bits: +0.1
   int64 pipeline of 50,277 entries per row driven op by op. Exactness is not free in this form; whether it is
   cheap in a native form is what gate 3 measures.
 
-**Criterion (<= +2 % bpb; identical integers across shapes, rows and devices):** ratio and shapes MET; devices
-NOT met by the exact engine, pending for the portable engine (kernel version 3, in the queue).
+### T4 run of the portable engine (`run-2/`, version 3 of the kernel, same 24 segments)
+
+| Engine | bpb | vs fp32 | Identical across batch shapes and rows | GPU == CPU (96 steps) | Best tok/s (PyTorch operations) |
+|---|---|---|---|---|---|
+| fp32 + division-free pipeline | 1.01989 | +0.001 % | 23-24 % | — | 8,529 |
+| exact W8 A12 (library exp / sigmoid / layer norm) | 1.01929 | -0.06 % | 100 % | 3.1 % | 5,065 |
+| portable W8 A10 | 1.02628 | +0.63 % | 100 % | **100 %** | 5,405 |
+| **portable W8 A12** | 1.01933 | **-0.05 %** | **100 %** | **100 %** | 3,944 |
+
+**The archive no longer depends on the machine.** With the portable engine the integers the coder sees are the
+same on the T4 and on the Xeon of the same host, for N = 1, 8 and 128, at any row, with any neighbours, at no
+cost in ratio. This is the property the Mamba plugin never had (its tier is declared in the header because it
+cannot be decoded elsewhere) and the one gate 0 lacked. Checked over 96 steps of one stream against the CPU and
+256 steps across shapes; it follows from the construction (every operation exact or one correctly rounded IEEE
+operation per element), which is why the check passed at the first attempt.
+
+**Criterion (<= +2 % bpb; identical integers across shapes, rows and devices): MET by the portable engine.**
+What it costs as PyTorch operations (3,944-5,405 tok/s, $3.5-4.8 per raw GB) is the cost of the op-by-op form:
+gate 3 measures the native form.
 
 ## 4c. Gate 3 — what the parts of a native step cost on the T4 (R-128; kernel queued)
 
@@ -186,7 +203,7 @@ and step, which with 130.6 M multiply-adds means 14.9 TFLOPS sustained with ever
 | Task | Gate | Passes if | State |
 |---|---|---|---|
 | R-125 | 0: vector-state backbone on the T4 | faster than Mamba by a multiple at <= +15 % bpb | DONE: 4x, +10.3 % |
-| R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | T4: W8 A12 -0.06 % on 359 KB, identical across shapes and rows; GPU == CPU fails with library exp / sigmoid / layer norm (3-18 %) -> portable engine (+0.08 % on the laptop), its device check queued (version 3); 5.2-7.0K tok/s as PyTorch operations |
+| R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | DONE: portable W8 A12 -0.05 % on 359 KB; identical across shapes, rows and GPU / CPU (100 %); 3.9-5.4K tok/s as PyTorch operations |
 | R-127 | 2: integer pipeline without division, two-level search | pipeline <= 0.00175 ms per row and step at <= +0.1 % bpb (amended, section 4b) | ratio met (-0.004 %); time in the kernel queue |
 | R-128 | 3: product kernels (cuBLAS on integer operands, fused layer kernels) measured in isolation | >= 57,000 tok/s-equivalent on a T4 | kernel `kernel-ceiling-probe` in the queue |
 | R-129 | 4: engine in the product (CUDA plugin + Rust host, new BACKBONE id and numeric tier, CPU reference decoder) | roundtrip + CRC, batch == single, GPU == CPU bytes | not started, conditional on R-128 |
