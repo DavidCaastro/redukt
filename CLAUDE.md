@@ -204,7 +204,8 @@ tok/s = $0.468 per raw GB against the 57,000 tok/s of the text threshold; the ca
 1,260 MHz) and not even the non-exact fp16 product reaches the threshold in bursts (51,985). Gate 3 NOT met: the
 stop rule fired, Fase 22 is STOPPED, R-129 and R-130 are not built, and the Fase 20 verdict stands.** Cost on the
 same T4: $28-32 (product) -> $3.77 -> $0.95 -> $0.47. Reusable: the portable arithmetic (identical integers on
-GPU and CPU for any batch at no ratio cost) and the probes. Owner's decisions, none taken: a paid measurement
+GPU and CPU for any batch at no ratio cost) and the probes. Plain summary of the position after the stop (what the product does, distance to brotli, neural
+alternatives; nothing new measured): `docs/internal/research/position-after-fase22-2026-12-05.md`. Owner's decisions, none taken: a paid measurement
 on a larger card, market validation first (ts_zip, REPORTED from its page on 2026-12-05, already offers RWKV 169M
 at up to 1 MB/s on an RTX 4090 with output that "does not depend on the exact GPU or CPU model"), or closing the
 storage line. Do not start engine work without one of them. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
