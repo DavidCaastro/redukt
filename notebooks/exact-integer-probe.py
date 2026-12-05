@@ -20,6 +20,11 @@ Questions:
      clipping at the calibration maximum costs +0.10 %. Both are run here.
   2. are the coder integers identical across batch shapes, row positions, and between the GPU and the CPU?
   3. tok/s of the exact engine in step mode -> cost per raw GB.
+  4. (version 3) the "portable" engine removes the last library floating point: `exp` and `sigmoid` are built
+     from single IEEE operations (range reduction, Horner polynomial, power of two through the exponent bits),
+     the layer-norm statistics are integer sums, and the pipeline has no division (frequency = table value + 1,
+     total = their sum: R-127). Every operation is then either exact or a single correctly rounded IEEE
+     operation, so GPU == CPU must hold by construction; the determinism section checks it.
 
 `SMOKE=1` runs the logic on a tiny random model on the CPU. The ratio and the identity across batch shapes do not
 need a GPU: `LOCAL_ENWIK8=path ACC_SEGMENTS=2 DET_STEPS=64 DET_BIG=32 SKIP_THROUGHPUT=1` runs them on a laptop.
@@ -55,8 +60,9 @@ LOCAL_ENWIK8 = os.environ.get("LOCAL_ENWIK8")
 DET_STEPS = int(os.environ.get("DET_STEPS", 48 if SMOKE else 256))
 DET_BIG = int(os.environ.get("DET_BIG", 16 if SMOKE else 128))
 # Engines besides fp32: "pipe" = fp32 forward + integer pipeline; "W:A:c" = exact engine with W-bit weights,
-# A-bit activations and clipping at the 0.9999 quantile (c = q) or at the calibration maximum (c = m).
-VARIANT_SPEC = os.environ.get("VARIANTS", "pipe,8:8:m,8:10:m,8:12:m,8:10:q").split(",")
+# A-bit activations and clipping at the 0.9999 quantile (c = q) or at the calibration maximum (c = m);
+# "pipe2" = fp32 forward + division-free pipeline; "W:A:c:p" = portable engine (see question 4).
+VARIANT_SPEC = os.environ.get("VARIANTS", "pipe,pipe2,8:10:m,8:12:m,8:10:m:p,8:12:m:p").split(",")
 CAL_SEGMENTS = 2 if SMOKE else 4         # calibration text: the segments right after the scored ones
 CDF_TOTAL = 1 << 28
 EXACT = float(1 << 24)                   # fp32 holds every integer up to here
@@ -138,6 +144,8 @@ def pile_weights():
 class Engine:
     """RWKV-4 forward with explicit state, fp32. `tap` (calibration) receives the input of every product."""
 
+    pipeline = "float"
+
     def __init__(self, w, device):
         self.device, self.tap = device, None
         f32 = lambda t: t.to(device, torch.float32)
@@ -157,6 +165,15 @@ class Engine:
             self.tap(m[0], x)
         return F.linear(x, m[1])
 
+    def norm(self, x, wb):
+        return F.layer_norm(x, (self.d,), *wb)
+
+    def exp(self, x):
+        return torch.exp(x)
+
+    def sigmoid(self, x):
+        return torch.sigmoid(x)
+
     def new_state(self, n):
         z = lambda: torch.zeros(n, self.d, device=self.device)
         return [dict(xa=z(), xf=z(), aa=z(), bb=z(), pp=torch.full((n, self.d), -1e30, device=self.device))
@@ -165,30 +182,30 @@ class Engine:
     def step_hidden(self, tokens, state):
         x = self.emb[tokens]
         for L, s in zip(self.layers, state):
-            xx = F.layer_norm(x, (self.d,), *L["ln1"])
+            xx = self.norm(x, L["ln1"])
             xk = xx * L["tmk"] + s["xa"] * (1 - L["tmk"])
             xv = xx * L["tmv"] + s["xa"] * (1 - L["tmv"])
             xr = xx * L["tmr"] + s["xa"] * (1 - L["tmr"])
             s["xa"] = xx
-            r = torch.sigmoid(self.mm(xr, L["rw"]))
+            r = self.sigmoid(self.mm(xr, L["rw"]))
             k, v = self.mm(xk, L["kw"]), self.mm(xv, L["vw"])
             ww = L["tf"] + k
             qq = torch.maximum(s["pp"], ww)
-            e1, e2 = torch.exp(s["pp"] - qq), torch.exp(ww - qq)
+            e1, e2 = self.exp(s["pp"] - qq), self.exp(ww - qq)
             wkv = (e1 * s["aa"] + e2 * v) / (e1 * s["bb"] + e2)
             ww = s["pp"] + L["td"]
             qq = torch.maximum(ww, k)
-            e1, e2 = torch.exp(ww - qq), torch.exp(k - qq)
+            e1, e2 = self.exp(ww - qq), self.exp(k - qq)
             s["aa"], s["bb"], s["pp"] = e1 * s["aa"] + e2 * v, e1 * s["bb"] + e2, qq
             x = x + self.mm(r * wkv, L["ow"])
-            xx = F.layer_norm(x, (self.d,), *L["ln2"])
+            xx = self.norm(x, L["ln2"])
             xk = xx * L["fk"] + s["xf"] * (1 - L["fk"])
             xr = xx * L["fr"] + s["xf"] * (1 - L["fr"])
             s["xf"] = xx
-            r = torch.sigmoid(self.mm(xr, L["frw"]))
+            r = self.sigmoid(self.mm(xr, L["frw"]))
             k = torch.relu(self.mm(xk, L["fkw"])).square()
             x = x + r * self.mm(k, L["fvw"])
-        return F.layer_norm(x, (self.d,), *self.ln_out)
+        return self.norm(x, self.ln_out)
 
     def head(self, hidden):
         return self.mm(hidden, self.head_w)
@@ -197,12 +214,20 @@ class Engine:
 class PipeEngine(Engine):
     """fp32 forward with the integer pipeline: isolates what the fixed-point logits and the table cost."""
 
+    pipeline = "int"
+
+    def __init__(self, w, device, pipeline="int"):
+        self.pipeline = pipeline
+        super().__init__(w, device)
+
     def head(self, hidden):
         return torch.round(super().head(hidden).double() * LUT_STEP).long()
 
 
 class ExactEngine(Engine):
     """Same forward; every matrix product runs on integers that fp32 represents exactly."""
+
+    pipeline = "int"
 
     def __init__(self, w, device, act_bits, scales, w_bits=8):
         self.amax, self.scales, self.chunk_log = float((1 << (act_bits - 1)) - 1), scales, {}
@@ -244,6 +269,41 @@ class ExactEngine(Engine):
         return torch.round(self.exact(hidden, m) * (m["inv"] * LUT_STEP)).long()
 
 
+class PortableEngine(ExactEngine):
+    """Exact products, and nothing else that a library may round differently on another device:
+    exp / sigmoid from single IEEE operations, integer layer-norm statistics, division-free pipeline."""
+
+    pipeline = "direct"
+    NORM_SHIFT = 12                      # layer-norm statistics on x * 2^12 rounded to integers
+    NORM_CLAMP = float(1 << 26)          # d * clamp^2 < 2^63 for d <= 2048
+
+    def exp(self, x):
+        """exp(x) for x <= 0; 0 below -87. Only *, +, -, floor and an exponent-bit shift."""
+        xc = torch.clamp(x, min=-87.0)
+        n = torch.floor(xc * 1.4426950408889634 + 0.5)
+        r = (xc - n * 0.693359375) - n * -2.12194440e-4
+        p = r * (1.0 / 720.0) + (1.0 / 120.0)
+        for c in (1.0 / 24.0, 1.0 / 6.0, 0.5, 1.0, 1.0):
+            p = p * r + c
+        two_n = ((n.to(torch.int32) + 127) << 23).view(torch.float32)
+        return torch.where(x < -87.0, torch.zeros_like(x), p * two_n)
+
+    def sigmoid(self, x):
+        e = self.exp(-x.abs())
+        s = 1.0 / (1.0 + e)
+        return torch.where(x >= 0, s, e * s)
+
+    def norm(self, x, wb):
+        q = torch.clamp(torch.round(x * float(1 << self.NORM_SHIFT)), -self.NORM_CLAMP, self.NORM_CLAMP).long()
+        s1 = q.sum(dim=-1, keepdim=True).double()                       # exact integer sums
+        s2 = (q * q).sum(dim=-1, keepdim=True).double()
+        unit = float(1 << self.NORM_SHIFT)
+        mean = s1 / (self.d * unit)
+        var = (s2 / self.d - (s1 / self.d) * (s1 / self.d)) / (unit * unit)
+        rstd = 1.0 / torch.sqrt(torch.clamp(var, min=0.0) + 1e-5)
+        return ((x - mean.float()) * rstd.float()) * wb[0] + wb[1]
+
+
 def calibrate(w, cal, device):
     """Per product input, (0.9999 quantile, maximum) of |x| on the calibration text (fp32 engine)."""
     eng = Engine(w, device)
@@ -282,13 +342,18 @@ def float_code(logits, targets):
 LUT = [None]
 
 
-def int_code(z, targets):
-    """Integer pipeline: fixed-point logits -> table exp -> int64 frequencies. Exact on any device."""
-    if LUT[0] is None or LUT[0].device != z.device:
+def int_code_table(device):
+    """Table built on the CPU in fp64 and rounded to integers: the same on every device."""
+    if LUT[0] is None or LUT[0].device != device:
         steps = torch.arange(LUT_SIZE + 1, dtype=torch.float64)
         table = torch.round(torch.exp(-steps / LUT_STEP) * float(1 << 30)).long()
         table[-1] = 0
-        LUT[0] = table.to(z.device)
+        LUT[0] = table.to(device)
+
+
+def int_code(z, targets):
+    """Integer pipeline: fixed-point logits -> table exp -> int64 frequencies. Exact on any device."""
+    int_code_table(z.device)
     d = (z.amax(dim=-1, keepdim=True) - z).clamp_(max=LUT_SIZE)
     e = LUT[0][d]
     freq = (e * (CDF_TOTAL - z.shape[-1])) // e.sum(dim=-1, keepdim=True) + 1
@@ -298,9 +363,36 @@ def int_code(z, targets):
     return hi - f, f, cum[:, -1], cum
 
 
+def direct_code(z, targets):
+    """Division-free integer pipeline (R-127): frequency = table value + 1, total = their sum (< 2^47).
+    The encoder needs two sums per row; a decoder finds the token with block sums (`two_level_find`)."""
+    int_code_table(z.device)
+    e = LUT[0][(z.amax(dim=-1, keepdim=True) - z).clamp_(max=LUT_SIZE)]
+    below = torch.arange(z.shape[-1], device=z.device).unsqueeze(0) < targets.unsqueeze(1)
+    lo = (e * below).sum(dim=-1) + targets
+    f = e.gather(1, targets.unsqueeze(1)).squeeze(1) + 1
+    return lo, f, e.sum(dim=-1) + z.shape[-1], e
+
+
+def two_level_find(e, value, block=256):
+    """Decoder side of `direct_code`: token whose [low, low + freq) holds `value`, without a full cumsum."""
+    n, v = e.shape
+    pad = (-v) % block
+    fe = F.pad(e + 1, (0, pad)).view(n, -1, block)                      # padded entries have frequency 0
+    bcum = torch.cumsum(fe.sum(dim=-1), dim=-1)
+    b = torch.searchsorted(bcum, value.unsqueeze(1), right=True).clamp_(max=bcum.shape[1] - 1)
+    base = torch.where(b > 0, bcum.gather(1, (b - 1).clamp_(min=0)), torch.zeros_like(b))
+    inner = torch.cumsum(fe.gather(1, b.unsqueeze(-1).expand(n, 1, block)).squeeze(1), dim=-1)
+    t = torch.searchsorted(inner, (value.unsqueeze(1) - base), right=True).clamp_(max=block - 1)
+    return (b * block + t).squeeze(1)
+
+
+PIPELINES = {"float": float_code, "int": int_code, "direct": direct_code}
+
+
 def coded(eng, hidden, targets, rows=1024):
     """(low, freq, total) of `targets` with the pipeline of the engine, in row blocks (int64 is large)."""
-    code = float_code if type(eng) is Engine else int_code
+    code = PIPELINES[eng.pipeline]
     parts = [code(eng.head(hidden[a:a + rows]), targets[a:a + rows])[:3] for a in range(0, hidden.shape[0], rows)]
     return tuple(torch.cat([p[k] for p in parts]) for k in range(3))
 
@@ -450,6 +542,19 @@ def exactness_check(eng, device):
     return worst
 
 
+def decoder_check(device):
+    """`two_level_find` returns the token for the first, a middle and the last value of its interval."""
+    g = torch.Generator().manual_seed(11)
+    z = torch.round(torch.randn(64, 50277, generator=g) * 3 * LUT_STEP).long().to(device)
+    targets = torch.randint(0, 50277, (64,), generator=g).to(device)
+    targets[:3] = torch.tensor([0, 50276, 255], device=device)
+    lo, f, total, e = direct_code(z, targets)
+    ok = bool((lo + f <= total).all())
+    for value in (lo, lo + f // 2, lo + f - 1):
+        ok = ok and bool((two_level_find(e, value) == targets).all())
+    return ok
+
+
 def main():
     os.makedirs(WORK_DIR, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -471,20 +576,23 @@ def main():
         f"{max(m / q for q, m in scales.values()):.1f}")
     engines, cpu_engines = [("fp32", Engine(w, device))], {}
     for spec in VARIANT_SPEC:
-        if spec == "pipe":
-            engines.append(("fp32 + int pipeline", PipeEngine(w, device)))
+        if spec in ("pipe", "pipe2"):
+            kind = "int" if spec == "pipe" else "direct"
+            engines.append((f"fp32 + {kind} pipeline", PipeEngine(w, device, kind)))
             continue
-        wb, ab, clip = spec.split(":")
+        wb, ab, clip = spec.split(":")[:3]
+        cls = PortableEngine if spec.endswith(":p") else ExactEngine
         chosen = {k: v[clip == "m"] for k, v in scales.items()}
-        name = f"exact W{wb} A{ab}" + (" clip max" if clip == "m" else "")
-        eng = ExactEngine(w, device, int(ab), chosen, int(wb))
+        name = ("portable" if cls is PortableEngine else "exact") + f" W{wb} A{ab}" + (" max" if clip == "m" else "")
+        eng = cls(w, device, int(ab), chosen, int(wb))
         engines.append((name, eng))
         log(f"  {name}: column chunks per matrix {dict(sorted(eng.chunk_log.items()))}; "
             f"max |fp32 chunked - int64| = {exactness_check(eng, device)}")
         if device.type == "cuda":
-            cpu_engines[name] = ExactEngine(w, torch.device("cpu"), int(ab), chosen, int(wb))
+            cpu_engines[name] = cls(w, torch.device("cpu"), int(ab), chosen, int(wb))
     if device.type == "cuda":
         cpu_engines["fp32"] = Engine(w, torch.device("cpu"))
+    log(f"  two-level search of the division-free pipeline finds the coded token: {decoder_check(device)}")
     flush()
     accuracy(engines, segs, nbytes, device)
     if not os.environ.get("SKIP_DETERMINISM"):

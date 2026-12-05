@@ -179,9 +179,15 @@ tok/s on a T4). **R-126, laptop part MEASURED 2026-12-05**
 plus an integer probability pipeline (fixed-point logits, table exp, int64): the pipeline costs 0.000 %, **W8 A12
 +0.10 % bpb and W8 A10 +0.80 %** when activations are clipped at the calibration maximum (A8 +8.8 %; clipping at
 the 0.9999 quantile costs +2.2..+3.9 % at any width), and **the coder integers are identical across batch shapes,
-rows and neighbours** (fp32: 12.5 %). GPU == CPU identity and the tok/s of the exact engine are not measured yet
-(kernel `exact-integer-probe` version 2 queued on Kaggle; `exp`, `sigmoid` and layer norm are still library
-floating point). Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
+rows and neighbours** (fp32: 12.5 %). The **portable engine** (`PortableEngine`, same script; `local/run-4-portable-engine.txt`)
+removes the last library floating point (`exp` / `sigmoid` as a Horner polynomial of single IEEE operations with
+the power of two written through the exponent bits, layer-norm statistics from int64 sums): **W8 A12 +0.08 %**,
+W8 A10 +0.95 %. **R-127, ratio part MEASURED**: a division-free pipeline (frequency = table value + 1, total =
+their sum, two-level decoder search) costs **-0.004 %**; its criterion was amended (the head is 29.6 % of a
+step's multiply-adds, so "head + pipeline <= 15 %" was unreachable; now: pipeline <= 0.00175 ms per row and step).
+GPU == CPU identity, the tok/s of the exact engine (kernel `exact-integer-probe`) and **R-128**
+(`notebooks/kernel-ceiling-probe.py`: `cublasGemmEx` products on integer operands, six fused layer kernels and
+the pipeline kernels, timed in isolation on random data) are queued on Kaggle, not measured yet. Stop rule: above $0.33/GB on a T4 after R-126 + R-128 -> stop. The value side is unchanged (prose only,
 market not validated, ts_zip REPORTED near the same point). Stop rule: read since 2026-12-04 as "evaluate after R-119 + R-121" (the author's
 reading of the owner's "proceed with everything"; the owner can correct it). Tools: `compress` /
 `decompress --input-dir` print a "host phases" line; `redukt cm-ablate --input F [--bytes N]` scores full /

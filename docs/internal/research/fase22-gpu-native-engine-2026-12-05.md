@@ -93,11 +93,64 @@ fp64; logits in fixed point (1/256 nat), table exponential, int64 frequencies an
 **Criterion (<= +2 % bpb, identical integers): met on the laptop by W8 A10 and W8 A12 with maximum clipping.**
 Two segments are a small sample; the Kaggle run scores the 24 segments of gate 0.
 
-**Not measured yet (kernel `exact-integer-probe` version 2, in the Kaggle GPU queue):** identity between the GPU
+**Portable engine (same day, `local/run-4-portable-engine.txt`).** The exact engine above still calls the
+library for `exp`, `sigmoid` and the layer-norm reductions, the three places where two devices may round
+differently. `PortableEngine` removes them: `exp` (arguments <= 0) is a range reduction, a degree-6 Horner
+polynomial and a power of two written through the exponent bits; `sigmoid` is built on it with one IEEE division;
+the layer-norm mean and variance come from int64 sums of `round(x * 2^12)`; the pipeline has no division (section
+4b). Every operation of the step is then either exact or one correctly rounded IEEE operation on one element, so
+there is nothing left whose result depends on the device or on the batch shape (DERIVED; the GPU == CPU check is
+in the kernel).
+
+| Engine (2 segments, CPU) | bpb | vs fp32 |
+|---|---|---|
+| fp32 forward + division-free pipeline | 1.03309 | -0.004 % |
+| **portable W8 A12** | 1.03395 | **+0.08 %** |
+| portable W8 A10 | 1.04296 | +0.95 % |
+
+On the tiny random model the portable engine gives 100 % identical integers across N = 1 / 8 / 16, rows and
+neighbours. As PyTorch operations it is 3-4x slower than the exact engine (every polynomial step is a pass over
+the tensor); that cost belongs to the op-by-op form, not to the arithmetic (gate 3 measures it fused).
+
+## 4b. Gate 2 — probability pipeline without division (R-127; laptop part MEASURED)
+
+The pipeline of gate 1 normalizes to 2^28 (a multiplication and a division per vocabulary entry) and takes a
+50,277-term cumulative sum per row. The division-free form: frequency of token i = table value + 1, total = their
+sum (below 2^47, which a 64-bit range coder accepts), so the encoder needs two sums per row and the decoder a
+two-level search (block sums, then one block).
+
+- **Ratio: -0.004 %** against fp32 (table above): normalizing was costing a little, not buying anything.
+- **Decoder search checked**: on random logits it returns the coded token for the first, a middle and the last
+  value of the interval (`two_level_find`).
+- **Criterion amended.** As written ("head + pipeline <= 15 % of the step") it cannot be met by any pipeline: the
+  head product is 38.6 M of the 130.6 M multiply-adds of a step (29.6 %), and the only way to shrink it is a
+  factorized head, measured at +12.7 % bpb (R-117). Amended criterion: **pipeline alone <= 10 % of the threshold
+  budget (<= 0.00175 ms per row and step on a T4) at <= +0.1 % bpb**. The ratio half is met; the time half is
+  measured by `kernel-ceiling-probe` (one fused kernel per direction, cumulative order striped by token mod 256
+  so that the row is read twice, coalesced).
+
+**Not measured yet (kernel `exact-integer-probe`, in the Kaggle GPU queue; version 3 with the portable engine
+follows it):** identity between the GPU
 and the CPU (it depends on the library's `exp`, `sigmoid` and layer-norm reductions, which are not integer yet),
 and the tok/s of the exact engine. Expected cost of exactness (PROJECTED): the products run in fp32, so the
 starting point is the 10,424 tok/s of gate 0 and not the 19,772 of fp16; an int8 tensor-core product (R-128)
 is what would make the exact engine the fast one.
+
+## 4c. Gate 3 — what the parts of a native step cost on the T4 (R-128; kernel queued)
+
+`notebooks/kernel-ceiling-probe.py`, no model, random data with the real shapes:
+
+1. **Products** through `cublasGemmEx` of the library PyTorch loads: fp32 and fp16 as references; fp16 operands
+   with fp32 accumulation (W8 x A12 fits fp16 exactly, and the 2^24 bound of gate 1 applies unchanged); int8
+   operands with int32 or fp32 accumulation (12-bit activations as two int8 digits = two products). Each exact
+   candidate is compared with an int64 product.
+2. **Everything between the products of a layer** as six fused CUDA kernels written with non-contracting single
+   operations, compared bit for bit with the same formulas as PyTorch operations.
+3. **The division-free pipeline** as one encode and one decode kernel, compared with the PyTorch reference.
+
+Output: tok/s-equivalent = rows / (products + 12 x layer kernels + pipeline) per product candidate. It is a sum
+of isolated parts, not an engine; it decides whether R-129 is built. Budget at the threshold: 0.01754 ms per row
+and step, which with 130.6 M multiply-adds means 14.9 TFLOPS sustained with everything else free.
 
 ## 5. Gates ahead
 
@@ -105,8 +158,8 @@ is what would make the exact engine the fast one.
 |---|---|---|---|
 | R-125 | 0: vector-state backbone on the T4 | faster than Mamba by a multiple at <= +15 % bpb | DONE: 4x, +10.3 % |
 | R-126 | 1: exact integers (W8 x A-bit products, integer pipeline) | <= +2 % bpb vs fp32; identical integers across shapes, rows and devices | laptop part met (W8 A12 +0.10 %, W8 A10 +0.80 %; identical across shapes); GPU == CPU and tok/s queued |
-| R-127 | 2: cheap integer pipeline (top-K or two-level cumulative sums) | head + pipeline <= 15 % of the step | not started |
-| R-128 | 3: product kernels (int8 on tensor cores, fused step) measured in isolation | >= 57,000 tok/s-equivalent on a T4 | not started |
+| R-127 | 2: integer pipeline without division, two-level search | pipeline <= 0.00175 ms per row and step at <= +0.1 % bpb (amended, section 4b) | ratio met (-0.004 %); time in the kernel queue |
+| R-128 | 3: product kernels (cuBLAS on integer operands, fused layer kernels) measured in isolation | >= 57,000 tok/s-equivalent on a T4 | kernel `kernel-ceiling-probe` in the queue |
 | R-129 | 4: engine in the product (CUDA plugin + Rust host, new BACKBONE id and numeric tier, CPU reference decoder) | roundtrip + CRC, batch == single, GPU == CPU bytes | not started, conditional on R-128 |
 | R-130 | 5: head-to-head on prose with ts_zip and paq8px, cost per GB measured | a point no free tool already holds | not started, conditional on R-129 |
 

@@ -11,5 +11,6 @@ section 4.
 | `local/run-1-quantile-clip.txt` | `DET_STEPS=48 DET_BIG=16` (script before the variant option) | W8 A8 / A10 / A12 clipped at the 0.9999 quantile: +3.9 / +2.3 / +2.2 %; identity across batch shapes 100 % |
 | `local/run-2-pipeline-and-max-clip.txt` | `VARIANTS=pipe,8:12:m,10:12:q,12:12:q SKIP_DETERMINISM=1` | integer pipeline alone 0.000 %; W8 A12 clipped at the maximum +0.10 %; stopped before W10 / W12 (17-512 chunks per matrix, not needed) |
 | `local/run-3-max-clip-a8-a10.txt` | `VARIANTS=8:8:m,8:10:m SKIP_DETERMINISM=1` | W8 A8 +8.8 %, W8 A10 +0.80 % |
+| `local/run-4-portable-engine.txt` | `VARIANTS=pipe2,8:12:m:p,8:10:m:p SKIP_DETERMINISM=1` (script with the portable engine) | division-free pipeline -0.004 %; portable engine (no library exp / sigmoid / layer-norm reductions) W8 A12 +0.08 %, W8 A10 +0.95 %; two-level decoder search finds the token |
 
 The GPU run (24 segments, GPU == CPU identity, tok/s) goes to `run-1/` when the Kaggle kernel completes.
